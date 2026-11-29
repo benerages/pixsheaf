@@ -30,3 +30,9 @@ libde265 (ADR 0016); operators are responsible for patent compliance in
 their jurisdiction.
 
 The wordmark uses Inter (SIL Open Font License 1.1), converted to outlines.
+
+The GitHub mark in the footer is "mark-github" from Primer Octicons 19.43.0,
+MIT License, Copyright (c) GitHub Inc. (the MIT permission notice is quoted
+above). The "Buy me a coffee" button (web/public/bmc-button.webp) is the
+official button image provided by Buy Me a Coffee; its name and design are
+theirs.
