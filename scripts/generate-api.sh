@@ -19,7 +19,7 @@ node_image=$(sed -n 's/^ARG NODE_IMAGE=//p' deploy/docker/api.Dockerfile)
 docker run --rm --user "$(id -u):$(id -g)" \
   -e HOME=/tmp -e GOTOOLCHAIN=local -e GOFLAGS=-mod=mod \
   -v "$PWD:/src" -w /src "$go_image" sh -euc '
-    go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.2 \
+    go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0 \
       -config api/oapi-codegen.yaml api/openapi.yaml
     go mod tidy
   '
