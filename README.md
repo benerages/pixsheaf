@@ -7,6 +7,14 @@
 
 <p align="center"><strong>Convert, resize, and optimize images. Self-hosted.</strong></p>
 
+<p align="center"><a href="https://pic.chaschnutze.ch"><strong>Try the demo</strong></a></p>
+
+<p align="center">
+  <a href="https://pic.chaschnutze.ch">
+    <img src="assets/screenshots/start-page.png" alt="The Pixsheaf start page in dark mode: a drop zone for images, folders, and ZIP archives" width="800">
+  </a>
+</p>
+
 ---
 
 Pixsheaf is a self-hosted web tool for everyday image work: drop an image, choose what to do with it, compare before and after, download it. Select several images, a folder, or a ZIP archive and the same steps run on all of them automatically.
@@ -18,6 +26,10 @@ Pixsheaf is a self-hosted web tool for everyday image work: drop an image, choos
 - **Hardened:** every upload is treated as hostile and decoded only in a sandboxed process in a worker container without network access. Signed multi-arch images with SBOM and provenance.
 
 English and German, light and dark, usable with the keyboard, and checked with axe-core against WCAG 2.2 AA.
+
+## Demo
+
+A public instance runs at [pic.chaschnutze.ch](https://pic.chaschnutze.ch). It stores nothing either, but your images do travel to that server: for private images, run your own instance.
 
 ## Quick start
 
