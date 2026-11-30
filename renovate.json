@@ -39,6 +39,18 @@
         "mcr.microsoft.com/playwright"
       ],
       "groupName": "Playwright"
+    },
+    {
+      "description": "Enforce the 7-day minimum release age for npm updates, matching web/pnpm-workspace.yaml (ADR 0013); overrides the 3-day default from config:best-practices",
+      "matchDatasources": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "minimumReleaseAge": "7 days"
     }
   ],
   "customManagers": [
