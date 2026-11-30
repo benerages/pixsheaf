@@ -19,9 +19,10 @@ func TestDefaults(t *testing.T) {
 		c.JobTimeout != 60*time.Second || c.MaxConcurrency != 2 || len(c.TrustedProxies) != 0 ||
 		c.LogLevel != slog.LevelInfo || c.JobMemoryMB != 1024 || c.MaxJobMB != 250 || c.MaxOutputMB != 100 ||
 		c.MaxInputPixels != 50_000_000 || c.MaxOutputPixels != 50_000_000 || c.MaxFrames != 300 ||
-		c.MaxWatermarkKB != 512 || c.MaxQueue != 100 || c.MaxJobs != 200 || c.JobTTL != 15*time.Minute ||
+		c.MaxWatermarkKB != 512 || c.MaxQueue != 200 || c.MaxJobs != 200 || c.JobTTL != 15*time.Minute ||
 		c.TmpDir != "/tmp/pixsheaf" || c.MaxStoreMB != 384 || c.MaxJobsPerClient != 10 ||
-		c.RequestsPerMinute != 300 || c.MaxArchiveMB != 100 || c.MaxArchiveEntries != 1000 {
+		c.RequestsPerMinute != 300 || c.MaxArchiveMB != 100 || c.MaxArchiveEntries != 1000 ||
+		!c.RequireLandlock {
 		t.Errorf("unexpected defaults: %+v", c)
 	}
 }
@@ -33,12 +34,13 @@ func TestOverrides(t *testing.T) {
 		"PIXSHEAF_JOB_TIMEOUT=2m",
 		"PIXSHEAF_TRUSTED_PROXIES=10.0.0.0/8, 192.168.1.5/32",
 		"PIXSHEAF_LOG_LEVEL=debug",
+		"PIXSHEAF_REQUIRE_LANDLOCK=false",
 		"PATH=/usr/bin",
 	})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if c.MaxUploadMB != 100 || c.JobTimeout != 2*time.Minute || c.LogLevel != slog.LevelDebug {
+	if c.MaxUploadMB != 100 || c.JobTimeout != 2*time.Minute || c.LogLevel != slog.LevelDebug || c.RequireLandlock {
 		t.Errorf("overrides not applied: %+v", c)
 	}
 	if len(c.TrustedProxies) != 2 || c.TrustedProxies[0].String() != "10.0.0.0/8" {
@@ -64,6 +66,7 @@ func TestRejects(t *testing.T) {
 		"ttl too long":      "PIXSHEAF_JOB_TTL=48h",
 		"relative tmp dir":  "PIXSHEAF_TMP_DIR=tmp",
 		"archive too big":   "PIXSHEAF_MAX_ARCHIVE_MB=600",
+		"bad boolean":       "PIXSHEAF_REQUIRE_LANDLOCK=maybe",
 	}
 	for name, kv := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -38,6 +38,9 @@ const retryDelay = 2 * time.Second
 // reportTimeout bounds sending one result to the API.
 const reportTimeout = 2 * time.Minute
 
+// verifyTimeout bounds the sandbox check at startup.
+const verifyTimeout = 30 * time.Second
+
 func main() {
 	cmd := "run"
 	if len(os.Args) > 1 {
@@ -86,6 +89,19 @@ func run() int {
 		return 1
 	}
 
+	// Check the sandbox in a real job process before accepting work
+	// (ADR 0006): without it a decoder exploit could reach other jobs.
+	vctx, vcancel := context.WithTimeout(stopCtx, verifyTimeout)
+	report, err := newRunner(cfg).Verify(vctx, cfg.RequireLandlock)
+	vcancel()
+	if err != nil {
+		logger.Error("job sandbox", "err", err)
+		return 1
+	}
+	if report.LandlockABI == 0 {
+		logger.Warn("Landlock is unavailable; job processes run with seccomp and resource limits only")
+	}
+
 	runners := runners{
 		images: newRunner(cfg),
 		// An archive's output is all of its accepted entries (ADR 0022).
@@ -93,7 +109,8 @@ func run() int {
 	}
 	client := transport.NewClient(cfg.SocketPath, 0)
 	maxInput := int64(max(cfg.MaxUploadMB, cfg.MaxArchiveMB)) << 20
-	logger.Info("started", "version", version.Version, "socket", cfg.SocketPath, "slots", cfg.MaxConcurrency)
+	logger.Info("started", "version", version.Version, "socket", cfg.SocketPath, "slots", cfg.MaxConcurrency,
+		"landlock_abi", report.LandlockABI)
 
 	// Each slot claims and processes one file at a time. On SIGTERM the
 	// slots stop claiming, but a running file is finished and reported

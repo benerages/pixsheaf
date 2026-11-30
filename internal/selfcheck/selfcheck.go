@@ -195,6 +195,7 @@ func jobChecks(ctx context.Context, r jobexec.Runner, add func(string, bool, str
 	s := resp.Sandbox
 	add("job: socket denied (seccomp)", s.SocketDenied, "")
 	add("job: exec denied (seccomp)", s.ExecDenied, "")
+	add("job: pidfd denied (seccomp)", s.PidfdDenied, "")
 	add("job: landlock available", s.LandlockABI > 0, fmt.Sprint("abi=", s.LandlockABI))
 	add("job: file creation denied", s.FileCreateDenied, "")
 	add("job: reads outside allowlist denied", s.OutsideReadDenied, "")

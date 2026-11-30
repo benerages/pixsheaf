@@ -85,6 +85,10 @@ To run the workers under gVisor, install `runsc`, register it as a Docker runtim
 docker compose -f compose.yaml -f deploy/compose.gvisor.yaml up -d
 ```
 
+The worker checks its job sandbox at startup and refuses to start without Landlock. If it stops with "Landlock is unavailable" under gVisor, set `PIXSHEAF_REQUIRE_LANDLOCK=false` for the worker; gVisor is then the boundary that Landlock would otherwise add.
+
+To see what the host offers, look at the worker's start message: `landlock_abi` is the Landlock version its job processes use.
+
 ## Hosts with `userns-remap`
 
 Pixsheaf works with Docker's `userns-remap`. The socket volume takes its ownership from the images, not from tmpfs mount options, which would refer to host UIDs (ADR 0007, amendment).

@@ -32,6 +32,9 @@ const (
 	// transferAllowance is added to the job timeout for the lease: the
 	// worker also has to receive the input and send the output.
 	transferAllowance = 30 * time.Second
+	// uploadsPerClient bounds the parallel uploads of one client; the web
+	// UI sends three at a time and retries on 503.
+	uploadsPerClient = 3
 )
 
 func main() {
@@ -124,23 +127,26 @@ func serve() int {
 
 func jobLimits(cfg config.Config) jobs.Limits {
 	return jobs.Limits{
-		MaxUploadBytes:    int64(cfg.MaxUploadMB) << 20,
-		MaxJobBytes:       int64(cfg.MaxJobMB) << 20,
-		MaxFiles:          cfg.MaxFiles,
-		MaxOutputBytes:    int64(cfg.MaxOutputMB) << 20,
-		MaxInputPixels:    cfg.MaxInputPixels,
-		MaxOutputPixels:   cfg.MaxOutputPixels,
-		MaxFrames:         cfg.MaxFrames,
-		MaxConcurrency:    cfg.MaxConcurrency,
-		MaxQueued:         cfg.MaxQueue,
-		MaxJobs:           cfg.MaxJobs,
-		MaxStoredBytes:    int64(cfg.MaxStoreMB) << 20,
-		MaxJobsPerClient:  cfg.MaxJobsPerClient,
-		MaxArchiveBytes:   int64(cfg.MaxArchiveMB) << 20,
-		MaxArchiveEntries: cfg.MaxArchiveEntries,
-		DisabledFormats:   cfg.DisabledFormats,
-		TTL:               cfg.JobTTL,
-		LeaseTimeout:      cfg.JobTimeout + transferAllowance,
+		MaxUploadBytes:   int64(cfg.MaxUploadMB) << 20,
+		MaxJobBytes:      int64(cfg.MaxJobMB) << 20,
+		MaxFiles:         cfg.MaxFiles,
+		MaxOutputBytes:   int64(cfg.MaxOutputMB) << 20,
+		MaxInputPixels:   cfg.MaxInputPixels,
+		MaxOutputPixels:  cfg.MaxOutputPixels,
+		MaxFrames:        cfg.MaxFrames,
+		MaxConcurrency:   cfg.MaxConcurrency,
+		MaxQueued:        cfg.MaxQueue,
+		MaxJobs:          cfg.MaxJobs,
+		MaxStoredBytes:   int64(cfg.MaxStoreMB) << 20,
+		MaxJobsPerClient: cfg.MaxJobsPerClient,
+		// One full batch always fits into a client's share of the queue.
+		MaxUploadsPerClient: uploadsPerClient,
+		MaxQueuedPerClient:  cfg.MaxFiles,
+		MaxArchiveBytes:     int64(cfg.MaxArchiveMB) << 20,
+		MaxArchiveEntries:   cfg.MaxArchiveEntries,
+		DisabledFormats:     cfg.DisabledFormats,
+		TTL:                 cfg.JobTTL,
+		LeaseTimeout:        cfg.JobTimeout + transferAllowance,
 	}
 }
 

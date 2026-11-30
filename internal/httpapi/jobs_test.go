@@ -413,3 +413,27 @@ func TestDisabledFormat(t *testing.T) {
 	expect(t, e.upload(t, jc.Job.Id, jc.Token, "a.heic", heic), http.StatusUnsupportedMediaType, codeFormatDisabled)
 	expect(t, e.upload(t, jc.Job.Id, jc.Token, "a.png", pngHeader), http.StatusCreated, "")
 }
+
+// TestUploadBusy: an upload that does not fit into the storage gets 503
+// with Retry-After, also when it overflows in the middle of its body (the
+// body is chunked, so its size is unknown up front).
+func TestUploadBusy(t *testing.T) {
+	e := newAPIWith(t, Options{}, func(l *jobs.Limits) { l.MaxStoredBytes = 500 })
+	jc, _ := e.create(t, emptyPipeline, 1)
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("file", "big.png")
+	_, _ = fw.Write(append(append([]byte{}, pngHeader...), bytes.Repeat([]byte{0}, 800)...))
+	_ = mw.Close()
+	// io.MultiReader hides the length, so the client sends it chunked.
+	resp := e.do(t, "POST", "/api/v1/jobs/"+jc.Job.Id+"/files", jc.Token, mw.FormDataContentType(), io.MultiReader(&buf))
+	expect(t, resp, http.StatusServiceUnavailable, "queue_full")
+	if resp.Header.Get("Retry-After") == "" {
+		t.Error("503 without Retry-After")
+	}
+	if n, _ := os.ReadDir(e.dir); len(n) != 0 {
+		t.Errorf("%d blobs left after the refused upload", len(n))
+	}
+	// The job still accepts an upload that fits.
+	expect(t, e.upload(t, jc.Job.Id, jc.Token, "small.png", pngHeader), http.StatusCreated, "")
+}

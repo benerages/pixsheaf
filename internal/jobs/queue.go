@@ -20,6 +20,9 @@ func newFairQueue() *fairQueue {
 
 func (q *fairQueue) len() int { return q.n }
 
+// clientLen returns the number of queued files of one client.
+func (q *fairQueue) clientLen(client string) int { return len(q.byClient[client]) }
+
 func (q *fairQueue) push(f *file) {
 	c := f.job.client
 	if len(q.byClient[c]) == 0 {

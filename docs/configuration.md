@@ -19,17 +19,18 @@ Unknown `PIXSHEAF_*` variables are rejected at startup, so a typo cannot silentl
 | `PIXSHEAF_MAX_OUTPUT_PIXELS` | `50000000` | 1–1000000000 | Maximum width × height of any intermediate or final image. |
 | `PIXSHEAF_MAX_FRAMES` | `300` | 1–1000 | Maximum frames of an animated GIF or WebP. |
 | `PIXSHEAF_MAX_WATERMARK_KB` | `512` | 0–1024 | Maximum size of an image watermark; `0` disables image watermarks. |
-| `PIXSHEAF_MAX_QUEUE` | `100` | 1–100000 | Files waiting for a worker. Further uploads get `503` with `Retry-After`. |
+| `PIXSHEAF_MAX_QUEUE` | `200` | 1–100000 | Files waiting for a worker. Further uploads get `503` with `Retry-After`. One client may fill at most `PIXSHEAF_MAX_FILES` of them (one full batch, counting its uploads in progress), so keep this a few times `PIXSHEAF_MAX_FILES`; images unpacked from a ZIP archive are always queued. |
 | `PIXSHEAF_MAX_JOBS` | `200` | 1–100000 | Jobs kept in memory at the same time. |
 | `PIXSHEAF_JOB_TTL` | `15m` | Go duration, 1m–24h | Lifetime of a job that is not downloaded; then it and its files are deleted. |
 | `PIXSHEAF_TMP_DIR` | `/tmp/pixsheaf` | absolute path | Directory for uploads and results. Must be on a tmpfs; the API empties it on start and on shutdown. |
-| `PIXSHEAF_MAX_STORE_MB` | `384` | 1–1048576 | All uploads and results together. Keep it below the size of the API's `/tmp` tmpfs (512 MB in `compose.yaml`); when it is reached, uploads get `503`. |
-| `PIXSHEAF_MAX_JOBS_PER_CLIENT` | `10` | 1–100000 | Jobs one client may have open at the same time; beyond that `POST /jobs` answers `429`. Clients are told apart by IP address (ADR 0022). |
+| `PIXSHEAF_MAX_STORE_MB` | `384` | 1–1048576 | All uploads and results together. Keep it below the size of the API's `/tmp` tmpfs (512 MB in `compose.yaml`); when it is reached, uploads get `503`. Uploads count with the bytes received so far, so slow uploads hold no more than they sent. |
+| `PIXSHEAF_MAX_JOBS_PER_CLIENT` | `10` | 1–100000 | Jobs one client may have open at the same time; beyond that `POST /jobs` answers `429`. Clients are told apart by IP address (ADR 0022). Independently, one client may send at most three uploads at the same time (the web UI sends three); a fourth gets `503` with `Retry-After`. |
 | `PIXSHEAF_REQUESTS_PER_MINUTE` | `300` | 10–100000 | API requests per client and minute, with a burst of the same size; beyond that `429` with `Retry-After`. Health check and UI files are not counted. |
 | `PIXSHEAF_MAX_ARCHIVE_MB` | `100` | 1–32768, at most half of `PIXSHEAF_JOB_MEMORY_MB` | Size of one uploaded ZIP archive. The archive is unpacked in a job process that holds it in memory. |
 | `PIXSHEAF_MAX_ARCHIVE_ENTRIES` | `1000` | 1–100000 | Entries (files and folders) in one ZIP archive. |
 | `PIXSHEAF_TRUSTED_PROXIES` | empty | comma-separated CIDR prefixes | Reverse proxies whose `X-Forwarded-For` header is trusted. Empty: the header is ignored. |
 | `PIXSHEAF_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` | Minimum log level. Rejected API requests are logged at `info`, security events (wrong token, cross-origin request, rate limit) at `warn`, successful requests only at `debug`. Logs never contain file contents, original file names, tokens, or plaintext IP addresses; clients appear as a short pseudonymous key that changes on every restart. |
+| `PIXSHEAF_REQUIRE_LANDLOCK` | `true` | `true`, `false` | Worker only. At startup the worker runs one job process and checks its sandbox (ADR 0006); it refuses to start if seccomp is not effective or, with `true`, if the kernel offers no Landlock. Set `false` only where Landlock is unavailable and another boundary such as gVisor isolates the workers; the worker then logs a warning. |
 | `PIXSHEAF_METRICS_ADDR` | empty (off) | empty or `host:port` | Address of the Prometheus endpoint `GET /metrics` (job, queue, and storage gauges; processed and failed files; responses by status class; security events). It carries no personal data, but keep it off the internet: publish it only on an internal network, for example `:9464` inside the container without a `ports:` entry. |
 
 The development `compose.yaml` in the repository additionally reads `IMAGE_TAG` (default `latest`) to select the image version; it is deliberately not a `PIXSHEAF_*` variable. The `compose.yaml` attached to a release pins the images by digest instead.

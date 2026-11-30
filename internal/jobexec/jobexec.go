@@ -23,6 +23,7 @@ import (
 
 	"github.com/benerages/pixsheaf/internal/imaging"
 	"github.com/benerages/pixsheaf/internal/jobproto"
+	"github.com/benerages/pixsheaf/internal/sandbox"
 )
 
 // ErrTimeout is returned when a job exceeds Runner.Timeout.
@@ -157,6 +158,48 @@ func (r Runner) Run(ctx context.Context, req jobproto.Request, input []byte) (jo
 		return jobproto.Response{}, nil, fmt.Errorf("jobexec: sending input: %w", writeErr)
 	}
 	return resp, output, nil
+}
+
+// ErrSandbox means that job processes do not run with the expected
+// restrictions.
+var ErrSandbox = errors.New("jobexec: the job sandbox is not effective")
+
+// Verify starts one job process that reports the restrictions it runs
+// under, and checks them: seccomp must deny sockets, exec, and pidfd
+// calls, and Landlock must be available if requireLandlock is set. The
+// worker calls it before it accepts work, so that a kernel or runtime
+// without these features is noticed instead of silently weakening the
+// sandbox.
+func (r Runner) Verify(ctx context.Context, requireLandlock bool) (sandbox.Report, error) {
+	resp, _, err := r.Run(ctx, jobproto.Request{Op: jobproto.OpSandboxCheck}, nil)
+	if err == nil && resp.Error != nil {
+		err = fmt.Errorf("%s: %s", resp.Error.Code, resp.Error.Message)
+	}
+	if err == nil && resp.Sandbox == nil {
+		err = errors.New("no sandbox report")
+	}
+	if err != nil {
+		return sandbox.Report{}, fmt.Errorf("%w: %w", ErrSandbox, err)
+	}
+	s := *resp.Sandbox
+	var missing []string
+	for _, c := range []struct {
+		ok   bool
+		name string
+	}{
+		{s.SocketDenied, "sockets are not denied"},
+		{s.ExecDenied, "exec is not denied"},
+		{s.PidfdDenied, "pidfd calls are not denied"},
+		{s.LandlockABI > 0 || !requireLandlock, "Landlock is unavailable (set PIXSHEAF_REQUIRE_LANDLOCK=false to run without it)"},
+	} {
+		if !c.ok {
+			missing = append(missing, c.name)
+		}
+	}
+	if len(missing) > 0 {
+		return s, fmt.Errorf("%w: %s", ErrSandbox, strings.Join(missing, "; "))
+	}
+	return s, nil
 }
 
 // limitedBuffer keeps the first max bytes written to it.
