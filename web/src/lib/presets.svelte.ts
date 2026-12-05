@@ -55,9 +55,18 @@ class Presets {
     return [...this.bundled, ...this.custom].find((p) => p.id === id);
   }
 
-  save(preset: Preset): void {
-    this.custom = [...this.custom.filter((p) => p.id !== preset.id), preset];
+  isCustom(id: string): boolean {
+    return this.custom.some((p) => p.id === id);
+  }
+
+  save(preset: Preset): Preset {
+    // Prevent an imported preset from shadowing a bundled preset's ID.
+    const saved = this.bundled.some((b) => b.id === preset.id)
+      ? { ...preset, id: slug(preset.title) }
+      : preset;
+    this.custom = [...this.custom.filter((p) => p.id !== saved.id), saved];
     this.persist();
+    return saved;
   }
 
   remove(id: string): void {

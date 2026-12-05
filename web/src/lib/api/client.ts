@@ -98,6 +98,13 @@ export async function deleteJob(job: JobHandle): Promise<void> {
   }
 }
 
+export async function closeJob(job: JobHandle, signal?: AbortSignal): Promise<Job> {
+  const res = await check(
+    await fetch(`${base}/jobs/${job.id}/close`, { method: "POST", headers: auth(job), signal }),
+  );
+  return (await res.json()) as Job;
+}
+
 export async function cancelFile(job: JobHandle, fileId: string): Promise<void> {
   await check(
     await fetch(`${base}/jobs/${job.id}/files/${fileId}`, { method: "DELETE", headers: auth(job) }),

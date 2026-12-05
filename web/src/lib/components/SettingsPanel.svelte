@@ -88,9 +88,8 @@
     e.preventDefault();
     const title = saveTitle.trim().slice(0, 100);
     if (title) {
-      const preset = editor.toPreset(slug(title), title);
-      presets.save(preset);
-      editor.applyPreset(preset);
+      const saved = presets.save(editor.toPreset(slug(title), title));
+      editor.applyPreset(saved);
       saving = false;
       saveTitle = "";
     }
@@ -120,8 +119,8 @@
     const preset = await importPreset(file);
     importError = preset === null;
     if (preset) {
-      presets.save(preset);
-      editor.applyPreset(preset);
+      const saved = presets.save(preset);
+      editor.applyPreset(saved);
     }
   }
 
@@ -200,7 +199,7 @@
         <button type="button" class="btn-quiet" onclick={() => importInput?.click()}>
           {t("settings.import")}
         </button>
-        {#if editor.presetId.startsWith("custom-")}
+        {#if presets.isCustom(editor.presetId)}
           <button
             type="button"
             class="btn-quiet"
@@ -232,7 +231,19 @@
     <legend class="sr-only">{t("settings.format")}</legend>
     <div>
       <label class="label" for="format">{t("settings.format")}</label>
-      <select id="format" class="field" bind:value={s.format}>
+      <select
+        id="format"
+        class="field"
+        bind:value={s.format}
+        onchange={() => {
+          if (
+            (s.compression === "quality" && s.format !== "keep" && !lossyFormats.has(s.format)) ||
+            (s.compression === "size" && ["gif", "tiff", "bmp"].includes(s.format))
+          ) {
+            s.compression = "auto";
+          }
+        }}
+      >
         {#each outputFormats as f (f)}
           <option value={f}>{f === "keep" ? t("settings.formatKeep") : f.toUpperCase()}</option>
         {/each}
@@ -280,7 +291,7 @@
           {/if}
         </div>
       </div>
-      {#if s.compression === "quality"}
+      {#if s.compression === "quality" && (s.format === "keep" || lossyFormats.has(s.format))}
         <div>
           <label class="label" for="quality">{t("settings.quality", { value: s.quality })}</label>
           <input
@@ -292,7 +303,7 @@
             class="w-full accent-accent-700"
           />
         </div>
-      {:else if s.compression === "size"}
+      {:else if s.compression === "size" && !["gif", "tiff", "bmp"].includes(s.format)}
         <div>
           <label class="label" for="target">{t("settings.targetKb")}</label>
           <input

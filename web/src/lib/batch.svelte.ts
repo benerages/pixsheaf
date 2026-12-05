@@ -4,6 +4,7 @@
 import {
   ApiError,
   cancelFile,
+  closeJob,
   createJob,
   deleteJob,
   downloadUrl,
@@ -115,6 +116,8 @@ export class Batch {
         (file) => this.onFile(file),
       );
       let next = 0;
+      let uploadSucceeded = 0;
+      let uploadFailed = 0;
       const worker = async () => {
         while (next < local.length) {
           const row = local[next++];
@@ -129,6 +132,7 @@ export class Batch {
               row.local.path,
               controller.signal,
             );
+            uploadSucceeded++;
             // An event is never older than the upload response.
             const file = this.early.get(uploaded.id) ?? uploaded;
             this.early.delete(uploaded.id);
@@ -142,6 +146,7 @@ export class Batch {
             if (controller.signal.aborted) {
               return;
             }
+            uploadFailed++;
             this.update(row.key, {
               status: "failed",
               error: err instanceof ApiError ? err.code : "network",
@@ -150,6 +155,21 @@ export class Batch {
         }
       };
       await Promise.all(Array.from({ length: parallelUploads }, worker));
+      if (!controller.signal.aborted && uploadFailed > 0) {
+        if (uploadSucceeded === 0) {
+          await deleteJob(job);
+          this.stop?.();
+          this.jobStatus = "done";
+        } else {
+          // Some uploads failed, so the job would otherwise stay open
+          // waiting for expectedFiles and block the ZIP download.
+          try {
+            this.onJob(await closeJob(job, controller.signal));
+          } catch {
+            // Best effort: the job may already have closed or been canceled.
+          }
+        }
+      }
     } catch (err) {
       if (!controller.signal.aborted) {
         this.error = err instanceof ApiError ? err.code : "network";

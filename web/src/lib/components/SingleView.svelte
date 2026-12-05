@@ -123,7 +123,7 @@
           </svg>
           {t("single.download", { name: out.name })}
         </a>
-      {:else}
+      {:else if preview.state !== "error"}
         <button type="button" class="btn-primary" disabled>{t("compare.working")}</button>
       {/if}
       <button type="button" class="btn-secondary" onclick={onreset}>{t("single.startOver")}</button>
