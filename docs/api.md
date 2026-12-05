@@ -2,7 +2,7 @@
 
 <!-- Generated from api/openapi.yaml by `pnpm gen:docs` (scripts/generate-api.sh). Do not edit by hand; CI fails when it is out of date. -->
 
-**Pixsheaf API** 1.2.1, OpenAPI 3.1.0. Base path: `/api/v1`.
+**Pixsheaf API** 1.2.2, OpenAPI 3.1.0. Base path: `/api/v1`.
 
 The Pixsheaf API processes images with a declarative pipeline. The web UI
 uses this API exclusively.
@@ -75,6 +75,7 @@ Errors use `application/problem+json` (RFC 9457) with a stable `code`.
 | POST | [`/jobs`](#createjob) | Create a job | public |
 | GET | [`/jobs/{jobId}`](#getjob) | Get a job and the status of its files | jobToken |
 | DELETE | [`/jobs/{jobId}`](#deletejob) | Cancel a job and delete all its data | jobToken |
+| POST | [`/jobs/{jobId}/close`](#closejob) | Stop accepting uploads for a job | jobToken |
 | POST | [`/jobs/{jobId}/files`](#uploadfile) | Upload one file | jobToken |
 | GET | [`/jobs/{jobId}/files/{fileId}`](#getfile) | Get the status of one file | jobToken |
 | DELETE | [`/jobs/{jobId}/files/{fileId}`](#cancelfile) | Cancel one file | jobToken |
@@ -149,6 +150,24 @@ Request body (`application/json`): [`JobCreate`](#jobcreate)
 | Status | Response |
 |---|---|
 | 204 | Job canceled and deleted. |
+| 401 | The job token is missing or wrong. [`Problem`](#problem) |
+| 403 | Rejected by the same-origin check (CSRF protection). [`Problem`](#problem) |
+| 404 | The job or file does not exist, has expired, or was already downloaded. [`Problem`](#problem) |
+| 429 | A rate limit was hit. [`Problem`](#problem) |
+
+### closeJob
+
+`POST /jobs/{jobId}/close`: Stop accepting uploads for a job
+
+Lowers `expectedFiles` to the uploads already received or in progress, so the job moves to `processing` or `done` without waiting for further uploads (for example when a batch upload partially fails on the client). Calling it on a job that is already closed is a no-op and returns the current job.
+
+| Parameter | In | Required | Description |
+|---|---|---|---|
+| `jobId` | path | yes |  |
+
+| Status | Response |
+|---|---|
+| 200 | The updated job. [`Job`](#job) |
 | 401 | The job token is missing or wrong. [`Problem`](#problem) |
 | 403 | Rejected by the same-origin check (CSRF protection). [`Problem`](#problem) |
 | 404 | The job or file does not exist, has expired, or was already downloaded. [`Problem`](#problem) |
