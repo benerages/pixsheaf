@@ -65,15 +65,19 @@ func (a *jobAPI) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/jobs", csrf(a.createJob))
 	mux.HandleFunc("GET /api/v1/jobs/{jobId}", a.withJob(false, a.getJob))
 	mux.HandleFunc("DELETE /api/v1/jobs/{jobId}", csrf(a.withJob(false, a.deleteJob)))
+	mux.HandleFunc("POST /api/v1/jobs/{jobId}/close", csrf(a.withJob(false, a.closeJob)))
 	mux.HandleFunc("POST /api/v1/jobs/{jobId}/files", csrf(a.withJob(false, a.uploadFile)))
 	mux.HandleFunc("GET /api/v1/jobs/{jobId}/files/{fileId}", a.withJob(false, a.getFile))
 	mux.HandleFunc("DELETE /api/v1/jobs/{jobId}/files/{fileId}", csrf(a.withJob(false, a.cancelFile)))
 	mux.HandleFunc("GET /api/v1/jobs/{jobId}/events", a.withJob(true, a.events))
 	mux.HandleFunc("GET /api/v1/jobs/{jobId}/download", a.withJob(true, a.download))
 	mux.HandleFunc("GET /api/v1/jobs/{jobId}/files/{fileId}/download", a.withJob(true, a.downloadFile))
-	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, _ *http.Request) {
+	notFound := func(w http.ResponseWriter, _ *http.Request) {
 		writeProblem(w, http.StatusNotFound, codeNotFound, "")
-	})
+	}
+	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+		mux.HandleFunc(method+" /api/", notFound)
+	}
 }
 
 // withJob checks the job ID and token before calling next with the job ID.
@@ -255,6 +259,15 @@ func (a *jobAPI) deleteJob(w http.ResponseWriter, _ *http.Request, id string) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (a *jobAPI) closeJob(w http.ResponseWriter, _ *http.Request, id string) {
+	job, err := a.m.CloseUploads(id)
+	if err != nil {
+		writeProblem(w, http.StatusNotFound, codeNotFound, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, toAPIJob(job))
+}
+
 func (a *jobAPI) uploadFile(w http.ResponseWriter, r *http.Request, id string) {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "multipart/form-data" {
 		writeProblem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "upload the file as multipart/form-data")
@@ -262,7 +275,8 @@ func (a *jobAPI) uploadFile(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	lim := a.m.Limits()
 	maxFile := max(lim.MaxUploadBytes, lim.MaxArchiveBytes)
-	r.Body = http.MaxBytesReader(w, r.Body, maxFile+multipartOverhead)
+	rc := http.NewResponseController(w)
+	r.Body = http.MaxBytesReader(w, &deadlineReadCloser{ReadCloser: r.Body, rc: rc, d: readTimeout}, maxFile+multipartOverhead)
 	mr, err := r.MultipartReader()
 	if err != nil {
 		writeProblem(w, http.StatusBadRequest, codeRequestInvalid, "the multipart body could not be read")
@@ -399,9 +413,46 @@ func (a *jobAPI) sendFile(w http.ResponseWriter, d jobs.Download) {
 	// A result opened in the browser runs in a sandbox (relevant for PDF).
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.WriteHeader(http.StatusOK)
-	if _, err := io.Copy(w, d.File); err != nil {
+	dw := &deadlineWriter{w: w, rc: http.NewResponseController(w), d: writeTimeout}
+	if _, err := io.Copy(dw, d.File); err != nil {
 		a.logger.Warn("download interrupted", "err", err)
 	}
+}
+
+// deadlineReadCloser extends the connection read deadline while bytes keep
+// arriving, so large uploads over slow links do not hit the server ReadTimeout
+// while stalled uploads still time out.
+type deadlineReadCloser struct {
+	io.ReadCloser
+	rc   *http.ResponseController
+	d    time.Duration
+	last time.Time
+}
+
+func (r *deadlineReadCloser) Read(p []byte) (int, error) {
+	if now := time.Now(); now.Sub(r.last) >= time.Second {
+		_ = r.rc.SetReadDeadline(now.Add(r.d))
+		r.last = now
+	}
+	return r.ReadCloser.Read(p)
+}
+
+// deadlineWriter extends the connection write deadline while bytes keep
+// flowing, so large downloads over slow links do not hit WriteTimeout while
+// stalled downloads still time out.
+type deadlineWriter struct {
+	w    io.Writer
+	rc   *http.ResponseController
+	d    time.Duration
+	last time.Time
+}
+
+func (w *deadlineWriter) Write(p []byte) (int, error) {
+	if now := time.Now(); now.Sub(w.last) >= time.Second {
+		_ = w.rc.SetWriteDeadline(now.Add(w.d))
+		w.last = now
+	}
+	return w.w.Write(p)
 }
 
 // uploadName returns the file name of a multipart part including its
@@ -593,7 +644,12 @@ func toAPIFile(f jobs.File) api.JobFile {
 		out.Downloaded = &downloaded
 	}
 	if f.InputFormat != "" {
-		out.Input = &api.ImageInfo{Bytes: int(f.InputBytes), Format: api.InputFormat(f.InputFormat)}
+		in := &api.ImageInfo{Bytes: int(f.InputBytes), Format: api.InputFormat(f.InputFormat)}
+		if f.InputWidth > 0 && f.InputHeight > 0 {
+			w, h := f.InputWidth, f.InputHeight
+			in.Width, in.Height = &w, &h
+		}
+		out.Input = in
 	}
 	if f.ArchiveID != "" {
 		archive := f.ArchiveID
