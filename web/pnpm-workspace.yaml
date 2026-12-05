@@ -16,4 +16,4 @@ engineStrict: true
 overrides:
   # GHSA-g3hv-75wg-m249 (eslint 10.14.0 depends on minimatch ^10); 11.0.9 is
   # already used by other dev dependencies.
-  "minimatch@>=7.0.0 <11.0.1": "11.0.9"
+  "minimatch@>=7.0.0 <11.0.1": "11.0.10"
