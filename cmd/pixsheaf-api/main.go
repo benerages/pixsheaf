@@ -101,12 +101,14 @@ func serve() int {
 	}
 	logger.Info("started", "version", version.Version, "listen", cfg.ListenAddr, "socket", cfg.SocketPath)
 
+	exitCode := 0
 	select {
 	case <-ctx.Done():
 		logger.Info("shutting down")
 	case err := <-errc:
 		if !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server stopped", "err", err)
+			exitCode = 1
 		}
 	}
 
@@ -122,7 +124,7 @@ func serve() int {
 	_ = manager.Close()
 	_ = internal.Shutdown(sctx)
 	_ = os.Remove(cfg.SocketPath)
-	return 0
+	return exitCode
 }
 
 func jobLimits(cfg config.Config) jobs.Limits {

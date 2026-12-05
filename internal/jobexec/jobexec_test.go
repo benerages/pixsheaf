@@ -21,7 +21,18 @@ const childEnvVar = "PIXSHEAF_JOBEXEC_TEST_CHILD"
 // GLib does when an allocation fails, or with another message.
 const crashEnvVar = "PIXSHEAF_JOBEXEC_TEST_CRASH"
 
+// oversizedEnvVar makes the test binary announce and stream more output
+// bytes than the OS pipe buffer so the runner must abort it instead of
+// blocking until Timeout.
+const oversizedEnvVar = "PIXSHEAF_JOBEXEC_TEST_OVERSIZED"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(oversizedEnvVar) == "1" && len(os.Args) > 1 && os.Args[1] == "job" {
+		const size = 2 << 20
+		_ = jobproto.WriteHeader(os.Stdout, jobproto.Response{OutputBytes: size})
+		_, _ = os.Stdout.Write(make([]byte, size))
+		os.Exit(0)
+	}
 	if msg := os.Getenv(crashEnvVar); msg != "" && len(os.Args) > 1 && os.Args[1] == "job" {
 		_, _ = fmt.Fprintln(os.Stderr, msg)
 		os.Exit(133)
@@ -154,6 +165,21 @@ func TestOversizedOutputIsRejected(t *testing.T) {
 	_, _, err := r.Run(t.Context(), jobproto.Request{Op: jobproto.OpSandboxCheck}, nil)
 	if err == nil {
 		t.Fatal("Run succeeded, want an output size error")
+	}
+
+	// A child streaming more than the pipe buffer must be terminated promptly,
+	// not wait for Timeout and report ErrTimeout.
+	r2 := testRunner(t)
+	r2.Timeout = 10 * time.Second
+	r2.MaxOutputBytes = 1024
+	r2.Env = append(r2.Env, oversizedEnvVar+"=1")
+	start := time.Now()
+	_, _, err = r2.Run(t.Context(), jobproto.Request{Op: jobproto.OpProcess}, nil)
+	if err == nil || errors.Is(err, ErrTimeout) {
+		t.Fatalf("err = %v, want a non-timeout output limit error", err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("Run took %v; oversized child was not aborted promptly", d)
 	}
 }
 

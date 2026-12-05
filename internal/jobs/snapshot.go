@@ -27,6 +27,8 @@ type File struct {
 	Status      string
 	InputBytes  int64
 	InputFormat string
+	InputWidth  int
+	InputHeight int
 	Output      *jobproto.ImageInfo
 	OutputBytes int64
 	OutputName  string
@@ -64,32 +66,43 @@ func (j *job) snapshot() Job {
 		CreatedAt: j.created, ExpiresAt: j.expires,
 		Files: make([]File, 0, len(j.files)),
 	}
+	total := 0
 	for _, f := range j.files {
-		s.Files = append(s.Files, f.snapshot())
+		if f.kind == KindImage {
+			total++
+		}
+	}
+	names := uniqueNames{}
+	imgIndex := 0
+	for _, f := range j.files {
+		if f.kind == KindImage {
+			imgIndex++
+		}
+		s.Files = append(s.Files, f.snapshotWith(imgIndex, total, names))
 	}
 	return s
 }
 
 func (f *file) snapshot() File {
+	index, total := f.imagePosition()
+	return f.snapshotWith(index, total, uniqueNames{})
+}
+
+func (f *file) snapshotWith(index, total int, names uniqueNames) File {
 	s := File{
 		ID: f.id, Index: f.index, Kind: f.kind, ArchiveID: f.archive, Status: f.status, Downloaded: f.downloaded,
-		InputBytes: f.inBytes, InputFormat: f.inFormat,
+		InputBytes: f.inBytes, InputFormat: f.inFormat, InputWidth: f.inWidth, InputHeight: f.inHeight,
 		ErrorCode: f.errCode, ErrorMsg: f.errMsg,
 	}
 	if f.out != nil {
 		out := *f.out
-		s.Output, s.OutputBytes, s.OutputName = &out, f.outBytes, f.outputName(uniqueNames{})
+		s.Output, s.OutputBytes, s.OutputName = &out, f.outBytes, f.outputNameAt(index, total, names)
 	}
 	s.Source = SourceName(f.name)
 	return s
 }
 
-// outputName applies the job's naming to a processed file and makes the
-// result unique within names. It includes the folder if the job keeps
-// folders.
-func (f *file) outputName(names uniqueNames) string {
-	folder, base := splitUpload(f.name)
-	index, total := 0, 0
+func (f *file) imagePosition() (index, total int) {
 	for _, g := range f.job.files {
 		if g.kind == KindImage {
 			total++
@@ -98,6 +111,19 @@ func (f *file) outputName(names uniqueNames) string {
 			}
 		}
 	}
+	return index, total
+}
+
+// outputName applies the job's naming to a processed file and makes the
+// result unique within names. It includes the folder if the job keeps
+// folders.
+func (f *file) outputName(names uniqueNames) string {
+	index, total := f.imagePosition()
+	return f.outputNameAt(index, total, names)
+}
+
+func (f *file) outputNameAt(index, total int, names uniqueNames) string {
+	folder, base := splitUpload(f.name)
 	name := expandPattern(f.job.naming.Pattern, nameVars{
 		name: base, index: index, total: total,
 		width: f.out.Width, height: f.out.Height, date: f.job.created, format: f.out.Format,

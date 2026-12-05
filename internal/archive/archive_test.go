@@ -170,6 +170,31 @@ func TestScanRawHeaders(t *testing.T) {
 	}
 }
 
+func TestScanSpoofedCompressedSizeCannotBypassRatio(t *testing.T) {
+	// A 512 KiB run of zeros compresses to ~500 bytes, far above MaxRatio=100.
+	// Patch the central directory CompressedSize64 to a huge value to verify
+	// that check clamps to the remaining archive bytes and avoids overflow.
+	data := makeZip(t, zipEntry{name: "bomb.png", data: make([]byte, 512<<10)})
+	sig := []byte{0x50, 0x4b, 0x01, 0x02}
+	idx := bytes.Index(data, sig)
+	if idx < 0 {
+		t.Fatal("central directory header not found")
+	}
+	patched := bytes.Clone(data)
+	// Offset 20 inside the central directory header is CompressedSize (uint32).
+	patched[idx+20] = 0xff
+	patched[idx+21] = 0xff
+	patched[idx+22] = 0xff
+	patched[idx+23] = 0x7f
+	entries, err := Scan(patched, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Skip != SkipTooLarge {
+		t.Errorf("spoofed bomb entry = %+v, want SkipTooLarge", entries)
+	}
+}
+
 func TestCleanName(t *testing.T) {
 	for in, want := range map[string]string{
 		"a/b.png": "a/b.png", "../../x.png": "x.png", "/abs/./y.png": "abs/y.png",

@@ -16,9 +16,10 @@ import (
 	"github.com/benerages/pixsheaf/internal/sandbox"
 )
 
-// maxInputBytes is a hard ceiling for one input, independent of the
-// configured upload limit (PIXSHEAF_MAX_UPLOAD_MB allows up to 1 GiB).
-const maxInputBytes = 1 << 30
+// maxInputBytes is a hard ceiling for one input, matching the upper bound
+// of PIXSHEAF_MAX_ARCHIVE_MB (32 GiB); RLIMIT_DATA and the worker's
+// configured upload/archive limits bound actual allocations.
+const maxInputBytes = 32 << 30
 
 // Child is the main function of a job process ("pixsheaf-worker job").
 // args are the arguments after "job". It returns the process exit code.
@@ -170,9 +171,15 @@ func process(req jobproto.Request, input []byte) (jobproto.Response, []byte) {
 	})
 	switch {
 	case err == nil:
-		return jobproto.Response{Output: &jobproto.ImageInfo{
+		resp := jobproto.Response{Output: &jobproto.ImageInfo{
 			Format: out.Format, Width: out.Width, Height: out.Height, Pages: out.Pages,
-		}}, out.Data
+		}}
+		if out.Input.Width > 0 && out.Input.Height > 0 {
+			resp.Image = &jobproto.ImageInfo{
+				Format: out.Input.Format, Width: out.Input.Width, Height: out.Input.Height, Pages: out.Input.Pages,
+			}
+		}
+		return resp, out.Data
 	case errors.Is(err, imaging.ErrFormatDisabled):
 		return failure(jobproto.CodeFormatDisabled, "this image format is disabled on this server"), nil
 	case errors.Is(err, imaging.ErrUnsupported):

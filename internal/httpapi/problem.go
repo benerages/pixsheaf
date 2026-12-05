@@ -27,7 +27,6 @@ const (
 	codeTooManyJobs       = "too_many_jobs"
 	codeClientJobs        = "too_many_client_jobs"
 	codeRateLimited       = "rate_limited"
-	codeNamingInvalid     = "naming_invalid"
 	codeUnavailable       = "unavailable"
 	codeNotFound          = "not_found"
 	codeUnauthorized      = "unauthorized"

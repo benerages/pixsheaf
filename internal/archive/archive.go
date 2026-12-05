@@ -69,6 +69,7 @@ func Scan(data []byte, lim Limits) ([]Entry, error) {
 	}
 	var entries []Entry
 	var total int64
+	archiveSize := uint64(len(data))
 	for i, f := range zr.File {
 		if f.Mode().IsDir() || strings.HasSuffix(f.Name, "/") {
 			continue
@@ -77,7 +78,7 @@ func Scan(data []byte, lim Limits) ([]Entry, error) {
 			return nil, fmt.Errorf("%w: more than %d files", ErrTooManyFiles, lim.MaxFiles)
 		}
 		e := Entry{Name: CleanName(f.Name), index: i}
-		e.Bytes, e.Skip = check(f, lim)
+		e.Bytes, e.Skip = check(f, lim, archiveSize)
 		if e.Skip == "" && total+e.Bytes > lim.MaxTotalBytes {
 			e.Skip = SkipTooLarge
 		}
@@ -93,7 +94,7 @@ func Scan(data []byte, lim Limits) ([]Entry, error) {
 
 // check decompresses one entry into a counter and returns its real size,
 // or the reason to skip it.
-func check(f *zip.File, lim Limits) (int64, string) {
+func check(f *zip.File, lim Limits, archiveSize uint64) (int64, string) {
 	switch {
 	case f.Mode()&fs.ModeSymlink != 0, f.Flags&0x1 != 0:
 		// Symbolic links and encrypted entries.
@@ -102,8 +103,18 @@ func check(f *zip.File, lim Limits) (int64, string) {
 		return 0, SkipUnsupported
 	}
 	limit := lim.MaxEntryBytes
-	if bound := int64(f.CompressedSize64) * lim.MaxRatio; f.Method == zip.Deflate && bound < limit { //nolint:gosec // G115: compressed sizes are bounded by the archive size
-		limit = bound
+	if f.Method == zip.Deflate && lim.MaxRatio > 0 && limit > 0 {
+		// Never trust CompressedSize64 beyond the remaining archive bytes, and
+		// guard against signed 64-bit overflow when multiplying by MaxRatio.
+		maxComp := archiveSize
+		if off, err := f.DataOffset(); err == nil && off >= 0 && uint64(off) <= archiveSize {
+			maxComp = archiveSize - uint64(off)
+		}
+		comp := min(f.CompressedSize64, maxComp)
+		ratio := uint64(lim.MaxRatio)
+		if comp <= uint64(limit)/ratio {
+			limit = int64(comp * ratio) //nolint:gosec // G115: bounded by limit above
+		}
 	}
 	rc, err := f.Open()
 	if err != nil {

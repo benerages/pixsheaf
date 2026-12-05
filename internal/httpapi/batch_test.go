@@ -247,3 +247,57 @@ func TestDownloadSingleFileOfBatch(t *testing.T) {
 		t.Errorf("%d files left", len(entries))
 	}
 }
+
+func TestCloseJobAllowsPartialBatchDownload(t *testing.T) {
+	e := newAPI(t, Options{})
+	jc, resp := e.create(t, emptyPipeline, 3)
+	expect(t, resp, http.StatusCreated, "")
+
+	// Only 1 of 3 uploads arrives (simulating client-side upload failures).
+	expect(t, e.upload(t, jc.Job.Id, jc.Token, "one.png", pngHeader), http.StatusCreated, "")
+	e.work(t, jobproto.Response{
+		Image:  &jobproto.ImageInfo{Format: "png", Width: 320, Height: 240, Pages: 1},
+		Output: &jobproto.ImageInfo{Format: "png", Width: 320, Height: 240, Pages: 1},
+	}, "img-bytes")
+
+	// Still open before closing.
+	expect(t, e.do(t, "GET", "/api/v1/jobs/"+jc.Job.Id+"/download", jc.Token, "", nil), http.StatusConflict, codeJobNotDone)
+
+	// Close requires Bearer token and same-origin.
+	expect(t, e.do(t, "POST", "/api/v1/jobs/"+jc.Job.Id+"/close", "", "", nil), http.StatusUnauthorized, codeUnauthorized)
+	expect(t, e.do(t, "POST", "/api/v1/jobs/"+jc.Job.Id+"/close", jc.Token, "", nil, "Sec-Fetch-Site", "cross-site"), http.StatusForbidden, codeCrossOrigin)
+
+	resp = e.do(t, "POST", "/api/v1/jobs/"+jc.Job.Id+"/close", jc.Token, "", nil)
+	expect(t, resp, http.StatusOK, "")
+	var job api.Job
+	_ = json.NewDecoder(resp.Body).Decode(&job)
+	if job.Status != "done" || job.ExpectedFiles != 1 {
+		t.Fatalf("closed job = %+v", job)
+	}
+	if job.Files[0].Input == nil || job.Files[0].Input.Width == nil || *job.Files[0].Input.Width != 320 || *job.Files[0].Input.Height != 240 {
+		t.Errorf("input dimensions missing: %+v", job.Files[0].Input)
+	}
+
+	// Download now succeeds.
+	expect(t, e.do(t, "GET", "/api/v1/jobs/"+jc.Job.Id+"/download", jc.Token, "", nil), http.StatusOK, "")
+}
+
+func TestUnknownNonGetAPIRouteReturnsJSONNotFound(t *testing.T) {
+	e := newAPI(t, Options{})
+	resp := e.do(t, "POST", "/api/v1/does-not-exist", "", "application/json", strings.NewReader("{}"))
+	expect(t, resp, http.StatusNotFound, codeNotFound)
+}
+
+func TestRateLimiterCapsBuckets(t *testing.T) {
+	l := newRateLimiter(10)
+	l.maxBuckets = 16
+	now := time.Unix(1000, 0)
+	l.now = func() time.Time { return now }
+	for i := range 100 {
+		now = now.Add(time.Millisecond)
+		l.allow("client-" + string(rune('a'+i%26)) + string(rune('0'+i/26)))
+		if len(l.buckets) > l.maxBuckets {
+			t.Fatalf("buckets grew to %d > %d", len(l.buckets), l.maxBuckets)
+		}
+	}
+}

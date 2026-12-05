@@ -62,6 +62,10 @@ export class Preview {
       if (signal.aborted) {
         return;
       }
+      if (this.job) {
+        void deleteJob(this.job);
+        this.job = null;
+      }
       if (err instanceof ApiError) {
         this.fail(err.code, err.problem?.errors?.map((e) => e.message).join("; ") ?? "");
       } else {

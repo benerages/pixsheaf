@@ -281,7 +281,7 @@ func parseStep(rs rawStep, ptr string, lim Limits, e *Error) (Step, bool) {
 	case OpResize:
 		var r Resize
 		if decode(rs.Params, &r, pp, e) {
-			validateResize(&r, pp, e)
+			validateResize(rs.Params, &r, pp, e)
 			s.Resize = &r
 		}
 	case OpCrop:
@@ -319,7 +319,7 @@ func parseStep(rs rawStep, ptr string, lim Limits, e *Error) (Step, bool) {
 	case OpConvert:
 		var c Convert
 		if decode(rs.Params, &c, pp, e) {
-			validateConvert(c, pp, e)
+			validateConvert(rs.Params, c, pp, e)
 			s.Convert = &c
 		}
 	default:
@@ -382,10 +382,22 @@ func validateCondition(c Condition, ptr string, e *Error) {
 	}
 }
 
-func validateResize(r *Resize, ptr string, e *Error) {
-	byBox := r.Width > 0 || r.Height > 0
+func jsonKeys(raw json.RawMessage) map[string]bool {
+	var present map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &present)
+	out := make(map[string]bool, len(present))
+	for k := range present {
+		out[k] = true
+	}
+	return out
+}
+
+func validateResize(raw json.RawMessage, r *Resize, ptr string, e *Error) {
+	present := jsonKeys(raw)
+	hasW, hasH, hasL, hasP := present["width"], present["height"], present["longestEdge"], present["percent"]
+	byBox := hasW || hasH
 	ways := 0
-	for _, used := range []bool{byBox, r.LongestEdge > 0, r.Percent > 0} {
+	for _, used := range []bool{byBox, hasL, hasP} {
 		if used {
 			ways++
 		}
@@ -393,12 +405,20 @@ func validateResize(r *Resize, ptr string, e *Error) {
 	if ways != 1 {
 		e.add(ptr, "give exactly one of width/height, longestEdge, or percent")
 	}
-	for name, v := range map[string]int{"width": r.Width, "height": r.Height, "longestEdge": r.LongestEdge} {
-		if v < 0 || v > MaxDimension {
-			e.add(ptr+"/"+name, "must be between 1 and %d", MaxDimension)
+	for _, field := range []struct {
+		name string
+		set  bool
+		val  int
+	}{
+		{"width", hasW, r.Width},
+		{"height", hasH, r.Height},
+		{"longestEdge", hasL, r.LongestEdge},
+	} {
+		if field.set && (field.val < 1 || field.val > MaxDimension) {
+			e.add(ptr+"/"+field.name, "must be between 1 and %d", MaxDimension)
 		}
 	}
-	if r.Percent < 0 || r.Percent > MaxPercent {
+	if hasP && (r.Percent <= 0 || r.Percent > MaxPercent) {
 		e.add(ptr+"/percent", "must be greater than 0 and at most %d", MaxPercent)
 	}
 	switch r.Mode {
@@ -510,11 +530,12 @@ func isHexColor(s string) bool {
 	return true
 }
 
-func validateConvert(c Convert, ptr string, e *Error) {
+func validateConvert(raw json.RawMessage, c Convert, ptr string, e *Error) {
+	present := jsonKeys(raw)
 	if !outputFormats[c.Format] {
 		e.add(ptr+"/format", "unknown output format %q", c.Format)
 	}
-	if c.Quality != 0 {
+	if present["quality"] {
 		inRange(e, ptr+"/quality", c.Quality, 1, 100)
 	}
 	// SVT-AV1, the only AV1 encoder in the worker, has no 4:4:4 mode, which
@@ -522,9 +543,9 @@ func validateConvert(c Convert, ptr string, e *Error) {
 	if c.Lossless && (c.Format == "jpeg" || c.Format == "avif" || c.Format == "pdf") {
 		e.add(ptr+"/lossless", "is not available for %s", c.Format)
 	}
-	if c.TargetSizeKb != 0 {
+	if present["targetSizeKb"] {
 		inRange(e, ptr+"/targetSizeKb", c.TargetSizeKb, 1, 1048576)
-		if c.Quality != 0 || c.Lossless {
+		if present["quality"] || c.Lossless {
 			e.add(ptr+"/targetSizeKb", "cannot be combined with quality or lossless")
 		}
 	}

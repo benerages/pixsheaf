@@ -1,13 +1,17 @@
 package jobs
 
-import "bytes"
+import (
+	"bytes"
+	"encoding/binary"
+)
 
 // FormatZip marks a ZIP archive, which is unpacked in the worker sandbox
 // (ADR 0022).
 const FormatZip = "zip"
 
-// SniffLen is the number of leading bytes Sniff needs.
-const SniffLen = 32
+// SniffLen is the number of leading bytes Sniff needs. 64 bytes cover the
+// ftyp box and compatible brands of ISO base media files (AVIF, HEIF).
+const SniffLen = 64
 
 // Sniff detects an allowed input format from the first bytes of a file
 // (magic bytes, never the name or Content-Type). It is a cheap early
@@ -38,12 +42,28 @@ func Sniff(b []byte) string {
 	return ""
 }
 
-// isobmff maps the major brand of an ISO base media file to avif or heif.
+// isobmff maps the ftyp box of an ISO base media file to avif or heif.
+// Generic container brands ("mif1", "msf1") are checked for a compatible
+// "avif"/"avis" brand first, so AVIF files using major brand "mif1" are
+// not misclassified as HEIF (relevant when HEIF is disabled).
 func isobmff(b []byte) string {
-	switch string(b[8:12]) {
+	major := string(b[8:12])
+	switch major {
 	case "avif", "avis":
 		return "avif"
-	case "heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1":
+	case "heic", "heix", "heim", "heis", "hevc", "hevx":
+		return "heif"
+	case "mif1", "msf1":
+		end := len(b)
+		if boxSize := int(binary.BigEndian.Uint32(b[:4])); boxSize >= 16 && boxSize < end {
+			end = boxSize
+		}
+		for off := 16; off+4 <= end; off += 4 {
+			switch string(b[off : off+4]) {
+			case "avif", "avis":
+				return "avif"
+			}
+		}
 		return "heif"
 	}
 	return ""

@@ -80,6 +80,32 @@ static int px_save_rect(const char *suffix, int width, int height, void **buf, s
 	g_object_unref(img);
 	return r;
 }
+
+// px_save_jpeg_with_location encodes a small JPEG with non-location EXIF,
+// GPS EXIF (IFD3), XMP, and IPTC metadata (used by tests).
+static int px_save_jpeg_with_location(void **buf, size_t *len) {
+	VipsImage *img = NULL;
+	if (vips_black(&img, 16, 16, "bands", 3, NULL))
+		return -1;
+	vips_image_set_string(img, "exif-ifd0-ImageDescription", "pixsheaf-keep");
+	vips_image_set_string(img, "exif-ifd3-GPSLatitudeRef", "N");
+	const char *xmp = "<x:xmpmeta>pixsheaf-xmp</x:xmpmeta>";
+	vips_image_set_blob_copy(img, VIPS_META_XMP_NAME, xmp, 34);
+	const char *iptc = "pixsheaf-iptc";
+	vips_image_set_blob_copy(img, VIPS_META_IPTC_NAME, iptc, 13);
+	int r = vips_jpegsave_buffer(img, buf, len, "keep", VIPS_FOREIGN_KEEP_ALL, NULL);
+	g_object_unref(img);
+	return r;
+}
+
+static int px_has_meta(const void *buf, size_t len, const char *field) {
+	VipsImage *img = vips_image_new_from_buffer(buf, len, "", "access", VIPS_ACCESS_SEQUENTIAL, NULL);
+	if (!img)
+		return -1;
+	int has = vips_image_get_typeof(img, field) != 0;
+	g_object_unref(img);
+	return has;
+}
 */
 import "C"
 
@@ -277,6 +303,36 @@ func saveRect(suffix string, width, height int) ([]byte, error) {
 	}
 	defer C.g_free(C.gpointer(p))
 	return C.GoBytes(p, C.int(n)), nil
+}
+
+// saveJPEGWithLocation encodes a small JPEG carrying EXIF, GPS, XMP, and IPTC
+// metadata (tests only).
+func saveJPEGWithLocation() ([]byte, error) {
+	if err := Init(); err != nil {
+		return nil, err
+	}
+	var p unsafe.Pointer
+	var n C.size_t
+	if C.px_save_jpeg_with_location(&p, &n) != 0 {
+		return nil, fmt.Errorf("imaging: save location fixture: %s", lastError())
+	}
+	defer C.g_free(C.gpointer(p))
+	return C.GoBytes(p, C.int(n)), nil
+}
+
+// hasMetaField reports whether buf carries the named libvips metadata field
+// (tests only).
+func hasMetaField(buf []byte, field string) (bool, error) {
+	if err := Init(); err != nil {
+		return false, err
+	}
+	cs := C.CString(field)
+	defer C.free(unsafe.Pointer(cs))
+	r := C.px_has_meta(unsafe.Pointer(&buf[0]), C.size_t(len(buf)), cs)
+	if r < 0 {
+		return false, fmt.Errorf("imaging: inspect %s: %s", field, lastError())
+	}
+	return r != 0, nil
 }
 
 // lastError returns and clears the libvips error buffer.

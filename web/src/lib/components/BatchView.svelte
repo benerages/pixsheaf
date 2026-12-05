@@ -105,8 +105,10 @@
   });
   const total = $derived(batch.rows.reduce((sum, r) => sum + (r.local ? r.bytes : 0), 0));
   const images = $derived(batch.images.length);
+  const archives = $derived(batch.rows.length - images);
   const done = $derived(batch.finished);
   const allDone = $derived(batch.jobStatus === "done");
+  const hasServerFiles = $derived(batch.rows.some((r) => r.file !== null));
 
   function statusKey(row: Row): MessageKey {
     if (row.file?.kind === "archive" && row.status === "done") {
@@ -125,7 +127,13 @@
   <section class="min-w-0 space-y-4" aria-labelledby="batch-title">
     <div class="flex flex-wrap items-baseline justify-between gap-2">
       <h2 id="batch-title" class="text-xl font-semibold">
-        {images === 1 ? t("batch.titleOne") : t("batch.title", { count: images })}
+        {#if images === 0 && archives > 0}
+          {archives === 1
+            ? t("batch.titleArchiveOne")
+            : t("batch.titleArchives", { count: archives })}
+        {:else}
+          {images === 1 ? t("batch.titleOne") : t("batch.title", { count: images })}
+        {/if}
       </h2>
       <p class="muted text-sm tabular-nums">
         {t("batch.totalSize", { size: formatBytes(total, locale) })}
@@ -284,9 +292,15 @@
           onclick={start}
           disabled={batch.rows.length === 0 || editor.patternProblem !== null}
         >
-          {images === 1 ? t("batch.startOne") : t("batch.start", { count: images })}
+          {#if images === 0 && archives > 0}
+            {archives === 1
+              ? t("batch.startArchiveOne")
+              : t("batch.startArchives", { count: archives })}
+          {:else}
+            {images === 1 ? t("batch.startOne") : t("batch.start", { count: images })}
+          {/if}
         </button>
-      {:else if allDone && !batch.zipDownloaded}
+      {:else if allDone && hasServerFiles && !batch.zipDownloaded}
         <a
           class="btn-primary"
           href={batch.zipUrl()}

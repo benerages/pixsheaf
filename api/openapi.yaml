@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Pixsheaf API
-  version: 1.2.1
+  version: 1.2.2
   summary: Convert, resize, and optimize images. One image or many.
   description: |
     The Pixsheaf API processes images with a declarative pipeline. The web UI
@@ -221,6 +221,40 @@ paths:
       responses:
         "204":
           description: Job canceled and deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /jobs/{jobId}/close:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    post:
+      tags: [jobs]
+      operationId: closeJob
+      summary: Stop accepting uploads for a job
+      description: >-
+        Lowers `expectedFiles` to the uploads already received or in progress,
+        so the job moves to `processing` or `done` without waiting for further
+        uploads (for example when a batch upload partially fails on the
+        client). Calling it on a job that is already closed is a no-op and
+        returns the current job.
+      security:
+        - jobToken: []
+      responses:
+        "200":
+          description: The updated job.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":

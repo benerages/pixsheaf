@@ -67,6 +67,8 @@ type Output struct {
 	Height int
 	// Pages is the number of frames (1 unless an animation is kept).
 	Pages int
+	// Input holds the decoded input header (format, dimensions, pages).
+	Input Info
 }
 
 // Info describes an image header.

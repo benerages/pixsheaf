@@ -93,11 +93,17 @@ func (c clientIdentifier) key(r *http.Request) string {
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
+// maxRateLimitBuckets caps the number of tracked client keys so a flood of
+// distinct addresses (such as rotating IPv6 /64 prefixes) cannot exhaust
+// memory within the one-minute prune window.
+const maxRateLimitBuckets = 65536
+
 // rateLimiter is a token bucket per client key: perMinute requests per
 // minute with a burst of the same size.
 type rateLimiter struct {
-	perMinute float64
-	now       func() time.Time
+	perMinute  float64
+	maxBuckets int
+	now        func() time.Time
 
 	mu      sync.Mutex
 	buckets map[string]*bucket
@@ -110,7 +116,12 @@ type bucket struct {
 }
 
 func newRateLimiter(perMinute int) *rateLimiter {
-	return &rateLimiter{perMinute: float64(perMinute), now: time.Now, buckets: map[string]*bucket{}}
+	return &rateLimiter{
+		perMinute:  float64(perMinute),
+		maxBuckets: maxRateLimitBuckets,
+		now:        time.Now,
+		buckets:    map[string]*bucket{},
+	}
 }
 
 // allow takes a token for key. If none is left, it returns the seconds
@@ -128,6 +139,12 @@ func (l *rateLimiter) allow(key string) (bool, int) {
 	}
 	b, ok := l.buckets[key]
 	if !ok {
+		if l.maxBuckets > 0 && len(l.buckets) >= l.maxBuckets {
+			l.prune(now)
+			if len(l.buckets) >= l.maxBuckets {
+				l.evictOldest(now)
+			}
+		}
 		b = &bucket{tokens: l.perMinute, last: now}
 		l.buckets[key] = b
 	}
@@ -147,6 +164,35 @@ func (l *rateLimiter) prune(now time.Time) {
 		if now.Sub(b.last) > time.Minute {
 			delete(l.buckets, k)
 		}
+	}
+}
+
+// evictOldest drops the older half of buckets (by last-seen time) in one
+// pass so memory stays bounded under high IP churn.
+func (l *rateLimiter) evictOldest(now time.Time) {
+	if len(l.buckets) == 0 {
+		return
+	}
+	var sumAge float64
+	var oldestKey string
+	var oldestTime time.Time
+	first := true
+	for k, b := range l.buckets {
+		sumAge += now.Sub(b.last).Seconds()
+		if first || b.last.Before(oldestTime) {
+			oldestKey, oldestTime, first = k, b.last, false
+		}
+	}
+	cutoff := now.Add(-time.Duration(sumAge / float64(len(l.buckets)) * float64(time.Second)))
+	removed := 0
+	for k, b := range l.buckets {
+		if !b.last.After(cutoff) {
+			delete(l.buckets, k)
+			removed++
+		}
+	}
+	if removed == 0 && oldestKey != "" {
+		delete(l.buckets, oldestKey)
 	}
 }
 

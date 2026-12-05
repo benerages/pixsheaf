@@ -148,3 +148,40 @@ func TestArchiveSizeLimit(t *testing.T) {
 		t.Error("image above MaxUploadBytes accepted")
 	}
 }
+
+func TestArchiveSkipsCountInMetricsAndReChecksJobBytes(t *testing.T) {
+	m, dir := archiveManager(t)
+	m.lim.MaxJobBytes = 100 // fits archive header (40B) + one PNG (29B), not 4 PNGs
+	j, _, _ := m.Create([]byte(`{}`), 2, Naming{}, "c")
+	if _, err := m.AddFile(j.ID, "a.zip", bytes.NewReader(zipHeader)); err != nil {
+		t.Fatal(err)
+	}
+	task := claimTask(t, m)
+	// Another image arrives in the same job while the archive is being unpacked,
+	// consuming 29 bytes of MaxJobBytes (remaining: 71 bytes -> 2 PNGs fit, 3rd does not).
+	if _, err := m.AddFile(j.ID, "extra.png", bytes.NewReader(pngHeader)); err != nil {
+		t.Fatal(err)
+	}
+	png := string(pngHeader)
+	output := png + png + png
+	resp := jobproto.Response{OutputBytes: int64(len(output)), Entries: []jobproto.ArchiveEntry{
+		{Name: "1.png", Bytes: int64(len(png))},
+		{Name: "2.png", Bytes: int64(len(png))},
+		{Name: "3.png", Bytes: int64(len(png))},
+	}}
+	if err := m.Complete(task.ID, resp, strings.NewReader(output)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := m.Get(j.ID)
+	// files: [archive, extra.png, 1.png, 2.png, 3.png (failed too_large)]
+	if len(got.Files) != 5 || got.Files[4].Status != FileFailed || got.Files[4].ErrorCode != "too_large" {
+		t.Fatalf("expected 3rd archive entry to fail too_large, got %+v", got.Files)
+	}
+	if m.Stats().FilesFailed["too_large"] != 1 {
+		t.Errorf("FilesFailed[too_large] = %d, want 1", m.Stats().FilesFailed["too_large"])
+	}
+	_ = m.Delete(j.ID)
+	if countFiles(t, dir) != 0 || m.stored != 0 || m.receiving != 0 {
+		t.Errorf("leftover state: files=%d stored=%d receiving=%d", countFiles(t, dir), m.stored, m.receiving)
+	}
+}

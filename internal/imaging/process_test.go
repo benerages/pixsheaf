@@ -153,6 +153,45 @@ func TestProcessStripsMetadataByDefault(t *testing.T) {
 	}
 }
 
+func TestProcessStripLocationMetadata(t *testing.T) {
+	in, err := saveJPEGWithLocation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(data []byte, field string) bool {
+		t.Helper()
+		ok, err := hasMetaField(data, field)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+
+	stripped, err := Process(in, parse(t, `{"version":1,"steps":[],"metadata":{"keep":true,"keepLocation":false}}`), ProcessLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stripped.Input.Width != 16 || stripped.Input.Height != 16 {
+		t.Errorf("Input info = %+v, want 16x16", stripped.Input)
+	}
+	if !check(stripped.Data, "exif-ifd0-ImageDescription") {
+		t.Error("expected non-location EXIF to be preserved")
+	}
+	for _, field := range []string{"exif-ifd3-GPSLatitudeRef", "xmp-data", "iptc-data"} {
+		if check(stripped.Data, field) {
+			t.Errorf("field %s was not stripped when keepLocation=false", field)
+		}
+	}
+
+	kept, err := Process(in, parse(t, `{"version":1,"steps":[],"metadata":{"keep":true,"keepLocation":true}}`), ProcessLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !check(kept.Data, "exif-ifd3-GPSLatitudeRef") || !check(kept.Data, "xmp-data") {
+		t.Error("expected GPS EXIF and XMP to be preserved when keepLocation=true")
+	}
+}
+
 // hasExif reports whether data contains an EXIF block header.
 func hasExif(t *testing.T, data []byte) bool {
 	t.Helper()

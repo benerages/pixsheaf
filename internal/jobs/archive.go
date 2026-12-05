@@ -60,7 +60,6 @@ func (m *Manager) completeArchive(f *file, resp jobproto.Response, output io.Rea
 	}
 	m.mu.Lock()
 	maxFiles := m.unzipRequest(f).MaxFiles
-	full := m.stored+resp.OutputBytes > m.lim.MaxStoredBytes
 	m.mu.Unlock()
 	if err := m.validEntries(resp, maxFiles); err != nil {
 		m.mu.Lock()
@@ -68,32 +67,55 @@ func (m *Manager) completeArchive(f *file, resp jobproto.Response, output io.Rea
 		m.mu.Unlock()
 		return err
 	}
-	if full {
-		m.mu.Lock()
+	m.mu.Lock()
+	// Free the uploaded archive blob before checking and reserving storage
+	// for its extracted entries.
+	m.removeInput(f)
+	if m.stored+m.receiving+resp.OutputBytes > m.lim.MaxStoredBytes {
 		m.failLocked(f, "too_large", "the server's storage is full; retry later")
 		m.mu.Unlock()
 		return nil
 	}
+	m.receiving += resp.OutputBytes
+	m.mu.Unlock()
 
 	entries, err := m.storeEntries(resp.Entries, output)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.receiving -= resp.OutputBytes
 	j := f.job
-	if err != nil || f.status != FileProcessing || m.jobs[j.id] != j {
-		for _, e := range entries {
+	cleanupEntries := func(list []entryFile) {
+		for _, e := range list {
 			if e.blob != "" {
 				_ = m.root.Remove(e.blob)
 			}
 		}
+	}
+	if err != nil || f.status != FileProcessing || m.jobs[j.id] != j {
+		cleanupEntries(entries)
 		if err != nil {
 			m.failLocked(f, jobproto.CodeInternal, "the archive entries could not be stored")
 		}
 		return err
 	}
+	// Re-check file-count and job-size limits under m.mu in case another
+	// archive or upload committed to the same job while storeEntries ran.
+	remFiles := m.unzipRequest(f).MaxFiles
+	if len(entries) > remFiles {
+		cleanupEntries(entries)
+		m.failLocked(f, jobproto.CodeTooManyFiles, fmt.Sprintf("the job already has %d files", m.lim.MaxFiles))
+		return nil
+	}
 	j.bytes -= f.inBytes
-	m.removeInput(f)
 	f.status = FileDone
 	for _, e := range entries {
+		if e.code == "" && j.bytes+e.bytes > m.lim.MaxJobBytes {
+			if e.blob != "" {
+				_ = m.root.Remove(e.blob)
+			}
+			e.blob, e.bytes = "", 0
+			e.code, e.msg = "too_large", skipMessage("too_large")
+		}
 		g := &file{
 			job: j, id: newID(), kind: KindImage, archive: f.id, index: len(j.files),
 			name: e.name, input: e.blob, inBytes: e.bytes, inFormat: e.format,
@@ -102,6 +124,7 @@ func (m *Manager) completeArchive(f *file, resp jobproto.Response, output io.Rea
 		switch {
 		case e.code != "":
 			g.status, g.errCode, g.errMsg = FileFailed, e.code, e.msg
+			m.filesFailed[metricCode(e.code)]++
 		default:
 			g.status = FileQueued
 			j.bytes += e.bytes
