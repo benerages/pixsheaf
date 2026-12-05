@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # pixsheaf-api: Go binary with the embedded web UI on distroless (ADR 0005).
 # Build from the repository root:
 #   docker build -f deploy/docker/api.Dockerfile -t pixsheaf-api .
@@ -6,7 +6,7 @@
 # Base images are pinned by digest where verified; Renovate pins and
 # updates the remaining digests (ADR 0013).
 
-ARG NODE_IMAGE=node:26.13.1-trixie-slim
+ARG NODE_IMAGE=node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5
 ARG GO_IMAGE=golang:1.27.4-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
