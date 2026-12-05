@@ -109,8 +109,8 @@ RUN fetch-source https://github.com/strukturag/libheif.git "$LIBHEIF_VERSION" "$
 # no parsing) is used if found: Wolfi's libjxl-dev ships its own libhwy and
 # conflicts with highway-dev.
 # renovate: datasource=github-tags depName=libvips/libvips
-ARG LIBVIPS_VERSION=v8.18.7
-ARG LIBVIPS_COMMIT=24ad4d042940e6bf99a68871ba886ca8847c9c82
+ARG LIBVIPS_VERSION=v8.18.8
+ARG LIBVIPS_COMMIT=e6a50357a4267357b948f8fd48bc6ec19a29ef0f
 RUN fetch-source https://github.com/libvips/libvips.git "$LIBVIPS_VERSION" "$LIBVIPS_COMMIT" libvips \
  && meson setup libvips/build libvips --prefix=/usr/local --libdir=lib --buildtype=release \
       -Dmodules=disabled -Dintrospection=disabled -Dvapi=false \
