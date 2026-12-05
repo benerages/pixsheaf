@@ -52,6 +52,12 @@ var deniedSyscalls = []string{
 	"socket", "socketpair", "connect", "bind", "listen", "accept", "accept4",
 	"execve", "execveat",
 	"ptrace", "process_vm_readv", "process_vm_writev",
+	// pidfd_getfd copies a file descriptor out of another process of the
+	// same user, such as the worker's connection to the API; kcmp and
+	// process_madvise also act on other processes. Landlock denies them
+	// too, but only where the kernel supports it.
+	"pidfd_open", "pidfd_getfd", "pidfd_send_signal", "kcmp",
+	"process_madvise", "process_mrelease",
 	"mount", "umount2", "pivot_root", "chroot", "unshare", "setns",
 	"bpf", "perf_event_open", "userfaultfd",
 	"keyctl", "add_key", "request_key",
@@ -134,6 +140,9 @@ type Report struct {
 	SocketDenied bool `json:"socketDenied"`
 	// ExecDenied: execve fails with EPERM (seccomp).
 	ExecDenied bool `json:"execDenied"`
+	// PidfdDenied: pidfd_open fails with EPERM (seccomp), so the process
+	// cannot take file descriptors from other processes.
+	PidfdDenied bool `json:"pidfdDenied"`
 	// FileCreateDenied: creating a file in the temporary directory fails
 	// (Landlock).
 	FileCreateDenied bool `json:"fileCreateDenied"`
@@ -166,6 +175,12 @@ func Probe() Report {
 	// seccomp filter denies it, so the probe never runs a program.
 	_, _, errno := unix.Syscall(unix.SYS_EXECVE, 0, 0, 0)
 	r.ExecDenied = errno == unix.EPERM
+
+	pidfd, err := unix.PidfdOpen(os.Getpid(), 0)
+	if err == nil {
+		_ = unix.Close(pidfd)
+	}
+	r.PidfdDenied = errors.Is(err, unix.EPERM)
 
 	name := make([]byte, 8)
 	_, _ = rand.Read(name)

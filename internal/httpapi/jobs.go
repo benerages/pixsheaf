@@ -281,10 +281,18 @@ func (a *jobAPI) uploadFile(w http.ResponseWriter, r *http.Request, id string) {
 			"the file name must end in an image extension such as .jpg or .png, or in .zip")
 		return
 	}
-	f, err := a.m.AddFile(id, name, part)
+	// The request's length bounds the file; -1 if it was sent chunked.
+	f, err := a.m.AddFileSized(id, name, part, r.ContentLength)
 	var mbe *http.MaxBytesError
 	switch {
 	case err == nil:
+	case errors.Is(err, jobs.ErrBusy):
+		// Read the rest of the body (MaxBytesReader bounds it) so that the
+		// client receives the 503 and retries instead of seeing the
+		// connection close in the middle of its upload.
+		_, _ = io.Copy(io.Discard, r.Body)
+		writeBusy(w, codeQueueFull, "the server is busy; retry later", 5)
+		return
 	case errors.Is(err, jobs.ErrTooLarge), errors.As(err, &mbe):
 		writeProblem(w, http.StatusRequestEntityTooLarge, codeFileTooLarge,
 			fmt.Sprintf("images are limited to %d bytes and ZIP archives to %d bytes", lim.MaxUploadBytes, lim.MaxArchiveBytes))
@@ -300,9 +308,6 @@ func (a *jobAPI) uploadFile(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	case errors.Is(err, jobs.ErrNotOpen):
 		writeProblem(w, http.StatusConflict, codeJobNotOpen, "the job accepts no more files")
-		return
-	case errors.Is(err, jobs.ErrBusy):
-		writeBusy(w, codeQueueFull, "the server is busy; retry later", 5)
 		return
 	case errors.Is(err, jobs.ErrNotFound):
 		writeProblem(w, http.StatusNotFound, codeNotFound, "")

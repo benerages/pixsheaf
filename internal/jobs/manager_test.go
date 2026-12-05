@@ -199,7 +199,7 @@ func TestQueueAndJobLimits(t *testing.T) {
 func TestStorageLimit(t *testing.T) {
 	dir := t.TempDir()
 	lim := testLimits()
-	lim.MaxStoredBytes = 1500 // room for one reserved upload (1000) only
+	lim.MaxStoredBytes = 70 // room for two uploads of 29 bytes
 	m, err := New(dir, lim)
 	if err != nil {
 		t.Fatal(err)
@@ -207,24 +207,29 @@ func TestStorageLimit(t *testing.T) {
 	defer func() { _ = m.Close() }()
 	a, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
 	b, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
+	c, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
 	if _, err := m.AddFile(a.ID, "x", bytes.NewReader(pngHeader)); err != nil {
 		t.Fatal(err)
 	}
-	// 29 bytes stored + 1000 reserved for the next upload still fit ...
-	if _, err := m.AddFile(b.ID, "x", bytes.NewReader(pngHeader)); err != nil {
+	// A declared size that does not fit is refused before reading.
+	if _, err := m.AddFileSized(b.ID, "x", bytes.NewReader(pngHeader), 1000); !errors.Is(err, ErrBusy) {
+		t.Errorf("declared size: err = %v, want ErrBusy", err)
+	}
+	if _, err := m.AddFileSized(b.ID, "x", bytes.NewReader(pngHeader), int64(len(pngHeader))); err != nil {
 		t.Fatal(err)
 	}
-	c, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
-	lim.MaxStoredBytes = 1050
-	m.lim = lim
-	// ... but not with a lower limit.
+	// Without a size, the upload fails when it reaches the limit, and its
+	// partial blob is removed.
 	if _, err := m.AddFile(c.ID, "x", bytes.NewReader(pngHeader)); !errors.Is(err, ErrBusy) {
-		t.Errorf("err = %v, want ErrBusy", err)
+		t.Errorf("overflow: err = %v, want ErrBusy", err)
+	}
+	if n := countFiles(t, dir); n != 2 {
+		t.Errorf("%d blobs, want 2", n)
 	}
 	_ = m.Delete(a.ID)
 	_ = m.Delete(b.ID)
-	if m.stored != 0 || m.reserved != 0 {
-		t.Errorf("stored %d, reserved %d after deleting everything", m.stored, m.reserved)
+	if m.stored != 0 || m.receiving != 0 {
+		t.Errorf("stored %d, receiving %d after deleting everything", m.stored, m.receiving)
 	}
 }
 

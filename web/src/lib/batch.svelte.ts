@@ -15,6 +15,7 @@ import {
   type Naming,
   type Pipeline,
 } from "./api/client";
+import { SvelteMap } from "svelte/reactivity";
 import type { PickedFile } from "./files";
 
 const parallelUploads = 3;
@@ -54,6 +55,13 @@ export class Batch {
 
   private stop: (() => void) | null = null;
   private controller: AbortController | null = null;
+  /**
+   * Events for uploaded files whose upload response has not arrived yet.
+   * A small file can be processed, and the job finish, before the browser
+   * receives the response; without this, the response's older status
+   * ("queued") would overwrite "done" after the event stream has closed.
+   */
+  private early = new SvelteMap<string, JobFile>();
 
   setFiles(files: PickedFile[]): void {
     this.reset();
@@ -115,8 +123,21 @@ export class Batch {
           }
           this.update(row.key, { status: "uploading" });
           try {
-            const file = await uploadFile(job, row.local.file, row.local.path, controller.signal);
-            this.update(row.key, { key: file.id, file, status: file.status });
+            const uploaded = await uploadFile(
+              job,
+              row.local.file,
+              row.local.path,
+              controller.signal,
+            );
+            // An event is never older than the upload response.
+            const file = this.early.get(uploaded.id) ?? uploaded;
+            this.early.delete(uploaded.id);
+            this.update(row.key, {
+              key: file.id,
+              file,
+              status: file.status,
+              error: file.error?.code ?? "",
+            });
           } catch (err) {
             if (controller.signal.aborted) {
               return;
@@ -153,31 +174,34 @@ export class Batch {
       this.update(file.id, { file, status: file.status, error: file.error?.code ?? "" });
       return;
     }
-    if (file.archiveId) {
-      if (file.status === "failed" && unsupportedEntryCodes.has(file.error?.code ?? "")) {
-        if (!this.removedEntries.some((r) => r.id === file.id)) {
-          this.removedEntries = [
-            ...this.removedEntries,
-            { id: file.id, name: file.source ?? "", dismissed: false },
-          ];
-        }
-        return;
-      }
-      // An image unpacked from an archive.
-      this.rows = [
-        ...this.rows,
-        {
-          key: file.id,
-          name: file.source ?? "",
-          local: null,
-          bytes: file.input?.bytes ?? 0,
-          status: file.status,
-          file,
-          downloaded: false,
-          error: file.error?.code ?? "",
-        },
-      ];
+    if (!file.archiveId) {
+      // An uploaded file whose upload response is still on its way.
+      this.early.set(file.id, file);
+      return;
     }
+    if (file.status === "failed" && unsupportedEntryCodes.has(file.error?.code ?? "")) {
+      if (!this.removedEntries.some((r) => r.id === file.id)) {
+        this.removedEntries = [
+          ...this.removedEntries,
+          { id: file.id, name: file.source ?? "", dismissed: false },
+        ];
+      }
+      return;
+    }
+    // An image unpacked from an archive.
+    this.rows = [
+      ...this.rows,
+      {
+        key: file.id,
+        name: file.source ?? "",
+        local: null,
+        bytes: file.input?.bytes ?? 0,
+        status: file.status,
+        file,
+        downloaded: false,
+        error: file.error?.code ?? "",
+      },
+    ];
   }
 
   /** Names of the archive entries left out, for the notice. */
@@ -243,5 +267,6 @@ export class Batch {
     this.rows = [];
     this.error = "";
     this.removedEntries = [];
+    this.early.clear();
   }
 }

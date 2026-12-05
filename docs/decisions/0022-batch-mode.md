@@ -46,3 +46,19 @@ The alternative was `archive/zip` in the API process. It is memory-safe Go, and 
 - An archive is decompressed twice in the job process; this costs CPU, not memory, and is bounded by the limits above.
 - Behind a reverse proxy that is not listed in `PIXSHEAF_TRUSTED_PROXIES`, all clients share one identity and therefore one set of limits; `docs/deployment.md` must say so.
 - Clients behind one NAT share limits. The defaults are set for a small self-hosted installation.
+
+## Amendment 2026-11-30: per-client upload and queue shares
+
+A security review found two ways for one anonymous client to block all uploads with a handful of requests:
+
+- Every upload reserved the largest allowed size (`max(PIXSHEAF_MAX_UPLOAD_MB, PIXSHEAF_MAX_ARCHIVE_MB)`) of `PIXSHEAF_MAX_STORE_MB` up front. With the defaults (100 MB of 384 MB), three slowly sent uploads held the whole storage, and every other upload got `503` until the server's read timeout ended them.
+- Queue and storage limits were global only. Ten jobs of 50 files filled `PIXSHEAF_MAX_QUEUE` (100) with about 110 requests, within the rate limit; the fair queue orders processing but did not limit admission.
+
+Changes:
+
+- Uploads count against the storage with the bytes received so far. An upload whose `Content-Length` does not fit gets `503` before it is read; one that reaches the limit later gets `503` as soon as it does, its partial file is deleted, and the API reads the rest of the body so that the client receives the response and retries.
+- One client may send at most three uploads at the same time (the web UI sends three).
+- One client's queued files plus its uploads in progress may not exceed `PIXSHEAF_MAX_FILES`, so one full batch always fits; a second job of the same client waits (`503` with `Retry-After`, which the UI retries) until its files are processed. Images unpacked from an archive are always queued, because the upload that brought them was already accepted.
+- The default of `PIXSHEAF_MAX_QUEUE` rises from 100 to 200, so that several clients can each have a full batch waiting.
+
+A batch of `PIXSHEAF_MAX_FILES` files therefore still uploads and runs through without waiting. What remains is that several clients together (many IPv6 /64 prefixes, a botnet) can still fill the global limits; restricting access in the reverse proxy (ADR 0015) is the answer to that.

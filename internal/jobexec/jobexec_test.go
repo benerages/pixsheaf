@@ -64,7 +64,7 @@ func TestSandboxIsEnforcedInJobProcess(t *testing.T) {
 		t.Fatalf("unexpected response: %+v, %d output bytes", resp, len(out))
 	}
 	s := resp.Sandbox
-	if !s.SocketDenied || !s.ExecDenied {
+	if !s.SocketDenied || !s.ExecDenied || !s.PidfdDenied {
 		t.Errorf("seccomp filter not effective: %+v", s)
 	}
 	if s.CoreLimit != 0 || s.FileSizeLimit != 0 || s.OpenFilesLimit != 64 || s.CPULimit != 21 {
@@ -212,5 +212,20 @@ func TestCrashWithOtherMessageIsProcessError(t *testing.T) {
 	r.Env = append(r.Env, crashEnvVar+"=segmentation fault")
 	if _, _, err := r.Run(t.Context(), jobproto.Request{Op: jobproto.OpProcess}, samplePNG(t)); err == nil {
 		t.Fatal("Run succeeded for a crashed job process")
+	}
+}
+
+func TestVerify(t *testing.T) {
+	r := testRunner(t)
+	s, err := r.Verify(t.Context(), false)
+	if err != nil {
+		t.Fatalf("Verify without Landlock requirement: %v", err)
+	}
+	_, err = r.Verify(t.Context(), true)
+	switch {
+	case s.LandlockABI > 0 && err != nil:
+		t.Errorf("Verify with Landlock (ABI %d): %v", s.LandlockABI, err)
+	case s.LandlockABI == 0 && !errors.Is(err, ErrSandbox):
+		t.Errorf("Verify without Landlock: err = %v, want ErrSandbox", err)
 	}
 }

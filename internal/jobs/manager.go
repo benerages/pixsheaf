@@ -65,6 +65,14 @@ type Limits struct {
 	MaxJobs int
 	// MaxJobsPerClient bounds the open jobs of one client.
 	MaxJobsPerClient int
+	// MaxUploadsPerClient bounds the uploads one client sends at the same
+	// time; further uploads get ErrBusy. Zero means no limit.
+	MaxUploadsPerClient int
+	// MaxQueuedPerClient bounds the files of one client that wait for a
+	// worker, counting its uploads in progress; further uploads get
+	// ErrBusy. Images unpacked from an archive are always queued. Zero
+	// means no limit.
+	MaxQueuedPerClient int
 	// MaxArchiveBytes and MaxArchiveEntries bound one ZIP upload.
 	MaxArchiveBytes   int64
 	MaxArchiveEntries int
@@ -107,16 +115,18 @@ type Manager struct {
 	mu    sync.Mutex
 	jobs  map[string]*job
 	queue *fairQueue
-	// clientJobs counts the open jobs per client.
-	clientJobs map[string]int
-	leases     map[string]*lease
-	inFlight   int
-	// stored counts the bytes of all blobs; reserved the upper bound of
-	// uploads in progress.
-	stored   int64
-	reserved int64
-	wake     chan struct{}
-	closed   bool
+	// clientJobs counts the open jobs per client, clientUploads the
+	// uploads in progress per client.
+	clientJobs    map[string]int
+	clientUploads map[string]int
+	leases        map[string]*lease
+	inFlight      int
+	// stored counts the bytes of all blobs; receiving the bytes written so
+	// far by uploads in progress.
+	stored    int64
+	receiving int64
+	wake      chan struct{}
+	closed    bool
 	// Counters for the metrics endpoint (Stats).
 	filesDone   uint64
 	filesFailed map[string]uint64
@@ -185,15 +195,16 @@ func New(dir string, lim Limits) (*Manager, error) {
 		return nil, err
 	}
 	return &Manager{
-		root:        root,
-		lim:         lim,
-		now:         time.Now,
-		jobs:        map[string]*job{},
-		leases:      map[string]*lease{},
-		queue:       newFairQueue(),
-		clientJobs:  map[string]int{},
-		wake:        make(chan struct{}),
-		filesFailed: map[string]uint64{},
+		root:          root,
+		lim:           lim,
+		now:           time.Now,
+		jobs:          map[string]*job{},
+		leases:        map[string]*lease{},
+		queue:         newFairQueue(),
+		clientJobs:    map[string]int{},
+		clientUploads: map[string]int{},
+		wake:          make(chan struct{}),
+		filesFailed:   map[string]uint64{},
 	}, nil
 }
 
@@ -275,9 +286,22 @@ func (m *Manager) Get(id string) (Job, error) {
 	return j.snapshot(), nil
 }
 
-// AddFile stores an upload and queues it. r must already be limited by
-// the caller to about MaxUploadBytes; AddFile enforces the exact limit.
+// AddFile stores an upload of unknown size and queues it; see
+// AddFileSized.
 func (m *Manager) AddFile(id, uploadedName string, r io.Reader) (File, error) {
+	return m.AddFileSized(id, uploadedName, r, -1)
+}
+
+// AddFileSized stores an upload and queues it. r must already be limited
+// by the caller to about MaxUploadBytes; AddFileSized enforces the exact
+// limit. size is an upper bound of the upload's length, such as the
+// request's Content-Length, or -1 if unknown.
+//
+// Storage is counted as the bytes arrive, not reserved up front, so that
+// slow uploads cannot hold storage they never fill. An upload that would
+// overflow the storage gets ErrBusy: before it starts if size says so,
+// otherwise as soon as it reaches the limit.
+func (m *Manager) AddFileSized(id, uploadedName string, r io.Reader, size int64) (File, error) {
 	m.mu.Lock()
 	j, ok := m.jobs[id]
 	switch {
@@ -288,20 +312,25 @@ func (m *Manager) AddFile(id, uploadedName string, r io.Reader) (File, error) {
 		m.mu.Unlock()
 		return File{}, ErrNotOpen
 	case m.queue.len() >= m.lim.MaxQueued,
-		m.stored+m.reserved+m.maxUpload() > m.lim.MaxStoredBytes:
+		m.clientBusy(j.client),
+		m.stored+m.receiving+max(min(size, m.maxUpload()), 1) > m.lim.MaxStoredBytes:
 		m.mu.Unlock()
 		return File{}, ErrBusy
 	}
 	j.pending++
-	m.reserved += m.maxUpload()
+	m.clientUploads[j.client]++
 	m.mu.Unlock()
 
-	path, n, format, err := m.store(r)
+	acct := &receiver{m: m}
+	path, n, format, err := m.store(r, acct)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	j.pending--
-	m.reserved -= m.maxUpload()
+	m.receiving -= acct.n
+	if m.clientUploads[j.client]--; m.clientUploads[j.client] <= 0 {
+		delete(m.clientUploads, j.client)
+	}
 	if err != nil {
 		return File{}, err
 	}
@@ -329,8 +358,39 @@ func (m *Manager) AddFile(id, uploadedName string, r io.Reader) (File, error) {
 	return f.snapshot(), nil
 }
 
-// store writes an upload to a new blob and sniffs its format.
-func (m *Manager) store(r io.Reader) (path string, n int64, format string, err error) {
+// clientBusy reports whether client has as many uploads in progress, or
+// files waiting for a worker, as its limits allow. m.mu must be held.
+func (m *Manager) clientBusy(client string) bool {
+	uploads := m.clientUploads[client]
+	if m.lim.MaxUploadsPerClient > 0 && uploads >= m.lim.MaxUploadsPerClient {
+		return true
+	}
+	return m.lim.MaxQueuedPerClient > 0 && m.queue.clientLen(client)+uploads >= m.lim.MaxQueuedPerClient
+}
+
+// receiver counts the bytes of one upload in Manager.receiving as they
+// are written, and fails with ErrBusy when the storage would overflow.
+type receiver struct {
+	m *Manager
+	w io.Writer
+	n int64
+}
+
+func (r *receiver) Write(p []byte) (int, error) {
+	m := r.m
+	m.mu.Lock()
+	if m.stored+m.receiving+int64(len(p)) > m.lim.MaxStoredBytes {
+		m.mu.Unlock()
+		return 0, ErrBusy
+	}
+	m.receiving += int64(len(p))
+	r.n += int64(len(p))
+	m.mu.Unlock()
+	return r.w.Write(p)
+}
+
+// store writes an upload to a new blob through acct and sniffs its format.
+func (m *Manager) store(r io.Reader, acct *receiver) (path string, n int64, format string, err error) {
 	head := make([]byte, SniffLen)
 	k, err := io.ReadFull(r, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
@@ -351,7 +411,8 @@ func (m *Manager) store(r io.Reader) (path string, n int64, format string, err e
 	if format == FormatZip {
 		limit = m.lim.MaxArchiveBytes
 	}
-	n, err = io.Copy(w, io.MultiReader(bytesReader(head), io.LimitReader(r, limit-int64(k)+1)))
+	acct.w = w
+	n, err = io.Copy(acct, io.MultiReader(bytesReader(head), io.LimitReader(r, limit-int64(k)+1)))
 	if cerr := w.Close(); err == nil {
 		err = cerr
 	}

@@ -6,7 +6,7 @@ import "testing"
 // jobexec. Here, Probe must report no restrictions for the test process.
 func TestProbeWithoutSandbox(t *testing.T) {
 	r := Probe()
-	if r.SocketDenied || r.ExecDenied || r.FileCreateDenied || r.OutsideReadDenied {
+	if r.SocketDenied || r.ExecDenied || r.PidfdDenied || r.FileCreateDenied || r.OutsideReadDenied {
 		t.Errorf("Probe reports restrictions in an unrestricted process: %+v", r)
 	}
 	if r.OpenFilesLimit == 0 {

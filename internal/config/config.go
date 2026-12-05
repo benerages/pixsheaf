@@ -74,6 +74,9 @@ type Config struct {
 	// DisabledFormats are input formats refused by API and workers
 	// (ADR 0016), in the API's names ("heif" for HEIC).
 	DisabledFormats []string
+	// RequireLandlock makes the worker refuse to start when its job
+	// processes cannot use Landlock (ADR 0006).
+	RequireLandlock bool
 }
 
 type setting struct {
@@ -121,7 +124,7 @@ var settings = map[string]setting{
 	})},
 	"MAX_FRAMES":          {"300", intIn(1, 1000, func(c *Config, n int) { c.MaxFrames = n })},
 	"MAX_WATERMARK_KB":    {"512", intIn(0, 1024, func(c *Config, n int) { c.MaxWatermarkKB = n })},
-	"MAX_QUEUE":           {"100", intIn(1, 100000, func(c *Config, n int) { c.MaxQueue = n })},
+	"MAX_QUEUE":           {"200", intIn(1, 100000, func(c *Config, n int) { c.MaxQueue = n })},
 	"MAX_STORE_MB":        {"384", intIn(1, 1<<20, func(c *Config, n int) { c.MaxStoreMB = n })},
 	"MAX_JOBS_PER_CLIENT": {"10", intIn(1, 100000, func(c *Config, n int) { c.MaxJobsPerClient = n })},
 	"REQUESTS_PER_MINUTE": {"300", intIn(10, 100000, func(c *Config, n int) { c.RequestsPerMinute = n })},
@@ -183,6 +186,14 @@ var settings = map[string]setting{
 				c.DisabledFormats = append(c.DisabledFormats, f)
 			}
 		}
+		return nil
+	}},
+	"REQUIRE_LANDLOCK": {"true", func(c *Config, v string) error {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("must be true or false")
+		}
+		c.RequireLandlock = b
 		return nil
 	}},
 	"METRICS_ADDR": {"", func(c *Config, v string) error {

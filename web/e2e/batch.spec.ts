@@ -43,6 +43,33 @@ test("several files switch to batch mode and download as ZIP", async ({ page }) 
   expect(errors()).toEqual([]);
 });
 
+test("files processed before their upload response arrives still show as done", async ({
+  page,
+}) => {
+  // Hold back the upload responses inside the page, so that the server's
+  // events (file done, job done) reach the page first, as happens with
+  // small files. (page.route cannot do this: Chromium does not hand file
+  // upload bodies to request interception.)
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const response = await original(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      if (init?.method === "POST" && /\/api\/v1\/jobs\/[^/]+\/files$/.test(url)) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+      return response;
+    };
+  });
+  await page.goto("/");
+  await fileInput(page).setInputFiles([fixture("gradient.png"), fixture("broken.png")]);
+  await page.getByRole("button", { name: "Process 2 files" }).click();
+  const rows = page.getByRole("row");
+  await expect(rows.filter({ hasText: "gradient" })).toContainText("Done");
+  await expect(rows.filter({ hasText: "broken" })).toContainText("Failed");
+  await expect(page.getByText("2 of 2 done")).toBeVisible();
+});
+
 test("removing files before the start keeps the list in sync", async ({ page }) => {
   await page.goto("/");
   await fileInput(page).setInputFiles([fixture("gradient.png"), fixture("broken.png")]);
