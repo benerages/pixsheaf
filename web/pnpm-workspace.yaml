@@ -5,6 +5,11 @@ packages:
 
 # Do not install package versions younger than 7 days (minutes).
 minimumReleaseAge: 10080
+# Security fixes that are needed before they are 7 days old. Remove an entry
+# once the version is older than that.
+minimumReleaseAgeExclude:
+  - cross-spawn@7.1.1
+  - minimatch@11.0.10
 # Reject transitive dependencies from git, tarball, or file sources.
 blockExoticSubdeps: true
 # Fail if a dependency wants to run an install script that is not allowed.
@@ -14,6 +19,9 @@ engineStrict: true
 # Security overrides for transitive dependencies. Remove an entry once the
 # dependents require a fixed version themselves.
 overrides:
-  # GHSA-g3hv-75wg-m249 (eslint 10.14.0 depends on minimatch ^10); 11.0.9 is
-  # already used by other dev dependencies.
-  "minimatch@>=7.0.0 <11.0.1": "11.0.9"
+  # GHSA-g3hv-75wg-m249 (eslint 10.14.0 depends on minimatch ^10) and the
+  # advisories for 11.0.0 to 11.0.9, which other dev dependencies use.
+  "minimatch@>=7.0.0 <11.0.10": "11.0.10"
+  # GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f and the batch-file advisory
+  # (eslint depends on cross-spawn ^7.0.6).
+  "cross-spawn@>=7.0.0 <7.1.1": "7.1.1"
