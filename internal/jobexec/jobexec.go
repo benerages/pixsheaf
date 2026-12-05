@@ -137,10 +137,18 @@ func (r Runner) Run(ctx context.Context, req jobproto.Request, input []byte) (jo
 			_, readErr = io.ReadFull(stdout, output)
 		}
 	}
+	// If reading failed (for example the declared output exceeded the limit),
+	// terminate the child before waiting so it cannot block writing to stdout
+	// until the job timeout fires.
+	abortedByRead := false
+	if readErr != nil && ctx.Err() == nil {
+		abortedByRead = true
+		cancel()
+	}
 	waitErr := cmd.Wait()
 	writeErr := <-writeDone
 
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if !abortedByRead && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return jobproto.Response{}, nil, ErrTimeout
 	}
 	// GLib aborts and the Go runtime throws when an allocation fails, so a

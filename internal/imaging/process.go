@@ -121,6 +121,8 @@ static int px_strip_location(VipsImage *in, VipsImage **out) {
 	if (vips_copy(in, out, NULL))
 		return -1;
 	gchar **fields = vips_image_get_fields(*out);
+	if (!fields)
+		return 0;
 	for (int i = 0; fields[i]; i++) {
 		if (g_str_has_prefix(fields[i], "exif-ifd3-") ||
 				!strcmp(fields[i], VIPS_META_XMP_NAME) ||
@@ -423,12 +425,13 @@ func Process(input []byte, p pipeline.Pipeline, lim ProcessLimits) (Output, erro
 			im.close()
 			s.free()
 			inPixels := int64(info.Width) * int64(info.Height) * int64(pages)
-			need := EstimateBytes(inPixels, final.Pixels()*int64(pages), format, conv.Lossless)
+			// final already includes all stacked frames for animated outputs.
+			need := EstimateBytes(inPixels, final.Pixels(), format, conv.Lossless)
 			return Output{}, encodeFailure(s, input, animated, err, need)
 		}
 		return Output{}, err
 	}
-	return Output{Data: data, Format: format, Width: frameSize.Width, Height: frameSize.Height, Pages: pages}, nil
+	return Output{Data: data, Format: format, Width: frameSize.Width, Height: frameSize.Height, Pages: pages, Input: info}, nil
 }
 
 // splitFrames cuts a loaded animation into its frames.
