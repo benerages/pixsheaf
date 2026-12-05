@@ -166,6 +166,8 @@ type file struct {
 	input    string // blob name in Manager.root
 	inBytes  int64
 	inFormat string
+	inWidth  int
+	inHeight int
 	output   string // blob name in Manager.root
 	out      *jobproto.ImageInfo
 	outBytes int64
@@ -282,6 +284,23 @@ func (m *Manager) Get(id string) (Job, error) {
 	j, ok := m.jobs[id]
 	if !ok {
 		return Job{}, ErrNotFound
+	}
+	return j.snapshot(), nil
+}
+
+// CloseUploads stops accepting further uploads for a job by lowering its
+// expected file count to the uploads already received or in progress. The
+// job then moves to processing or done as soon as in-flight uploads finish.
+func (m *Manager) CloseUploads(id string) (Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	j, ok := m.jobs[id]
+	if !ok {
+		return Job{}, ErrNotFound
+	}
+	if target := j.uploads + j.pending; target < j.expected {
+		j.expected = target
+		m.signal()
 	}
 	return j.snapshot(), nil
 }
@@ -521,6 +540,9 @@ func (m *Manager) Complete(taskID string, resp jobproto.Response, output io.Read
 
 	if resp.Error != nil {
 		m.mu.Lock()
+		if resp.Image != nil && resp.Image.Width > 0 && resp.Image.Height > 0 {
+			f.inWidth, f.inHeight = resp.Image.Width, resp.Image.Height
+		}
 		m.failLocked(f, resp.Error.Code, resp.Error.Message)
 		m.mu.Unlock()
 		return nil
@@ -531,24 +553,36 @@ func (m *Manager) Complete(taskID string, resp jobproto.Response, output io.Read
 		m.mu.Unlock()
 		return err
 	}
-	path, w, err := m.create()
-	if err != nil {
-		m.mu.Lock()
-		m.failLocked(f, jobproto.CodeInternal, "the result could not be stored")
+	m.mu.Lock()
+	// The worker has finished reading the input; free its space before
+	// storing the result, and reserve the output bytes against MaxStoredBytes.
+	m.removeInput(f)
+	if m.stored+m.receiving+resp.OutputBytes > m.lim.MaxStoredBytes {
+		m.failLocked(f, "too_large", "the server's storage is full; retry later")
 		m.mu.Unlock()
-		return err
+		return nil
 	}
-	n, err := io.Copy(w, io.LimitReader(output, resp.OutputBytes))
-	if cerr := w.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil && n != resp.OutputBytes {
-		err = fmt.Errorf("%w: %d of %d output bytes", ErrInvalidResult, n, resp.OutputBytes)
+	m.receiving += resp.OutputBytes
+	m.mu.Unlock()
+
+	path, w, err := m.create()
+	var n int64
+	if err == nil {
+		n, err = io.Copy(w, io.LimitReader(output, resp.OutputBytes))
+		if cerr := w.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil && n != resp.OutputBytes {
+			err = fmt.Errorf("%w: %d of %d output bytes", ErrInvalidResult, n, resp.OutputBytes)
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.receiving -= resp.OutputBytes
 	if err != nil {
-		_ = m.root.Remove(path)
+		if path != "" {
+			_ = m.root.Remove(path)
+		}
 		m.failLocked(f, jobproto.CodeInternal, "the result could not be stored")
 		return err
 	}
@@ -557,7 +591,9 @@ func (m *Manager) Complete(taskID string, resp jobproto.Response, output io.Read
 		_ = m.root.Remove(path)
 		return nil
 	}
-	m.removeInput(f)
+	if resp.Image != nil && resp.Image.Width > 0 && resp.Image.Height > 0 {
+		f.inWidth, f.inHeight = resp.Image.Width, resp.Image.Height
+	}
 	f.status = FileDone
 	m.filesDone++
 	f.output, f.out, f.outBytes = path, resp.Output, n
@@ -704,6 +740,9 @@ func (m *Manager) TakeDownload(id string) (Download, error) {
 	if j.expected == 1 && len(j.files) == 1 && j.files[0].kind == KindImage {
 		f := j.files[0]
 		if f.downloaded {
+			// The sole result was already taken via TakeFile; remove the job
+			// so it does not occupy a client job slot until TTL.
+			m.deleteLocked(j)
 			return Download{}, ErrNotFound
 		}
 		if f.status != FileDone {
@@ -798,9 +837,9 @@ func (m *Manager) GetFile(jobID, fileID string) (File, error) {
 	return f.snapshot(), nil
 }
 
-// CancelFile stops one file and deletes its data. A file that is already
-// finished keeps its status; its result is deleted if it had one, so that
-// it is not part of the download.
+// CancelFile stops one file and deletes its data. A failed file keeps its
+// status; any other file is marked canceled and its input and output are
+// deleted so that it is not part of the download.
 func (m *Manager) CancelFile(jobID, fileID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -845,19 +884,24 @@ func (m *Manager) Sweep() {
 	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	changed := false
 	for id, l := range m.leases {
 		if now.After(l.deadline) {
 			delete(m.leases, id)
 			m.inFlight--
 			m.failLocked(l.file, jobproto.CodeTimeout, "processing took too long")
+			changed = true
 		}
 	}
 	for _, j := range m.jobs {
 		if now.After(j.expires) {
 			m.deleteLocked(j)
+			changed = true
 		}
 	}
-	m.signal()
+	if changed {
+		m.signal()
+	}
 }
 
 // Run calls Sweep every interval until ctx ends.

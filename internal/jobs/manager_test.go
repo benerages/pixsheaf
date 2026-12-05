@@ -371,3 +371,126 @@ func TestDisabledFormats(t *testing.T) {
 		t.Errorf("stats %+v", s)
 	}
 }
+
+func TestCloseUploads(t *testing.T) {
+	m, _, _ := newManager(t)
+	j, _, err := m.Create([]byte(`{}`), 3, Naming{}, "client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader)); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := m.CloseUploads(j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed.ExpectedFiles != 1 || closed.Status != JobProcessing {
+		t.Fatalf("after CloseUploads: %+v", closed)
+	}
+	if _, err := m.AddFile(j.ID, "b.png", bytes.NewReader(pngHeader)); !errors.Is(err, ErrNotOpen) {
+		t.Errorf("upload after CloseUploads: err = %v, want ErrNotOpen", err)
+	}
+	task := claim(t, m)
+	_ = task.Input.Close()
+	resp := okResponse(4)
+	resp.Image = &jobproto.ImageInfo{Format: "png", Width: 64, Height: 48, Pages: 1}
+	if err := m.Complete(task.ID, resp, strings.NewReader("RIFF")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Get(j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != JobDone || got.Files[0].InputWidth != 64 || got.Files[0].InputHeight != 48 {
+		t.Errorf("done job = %+v", got)
+	}
+	// Closing again is a no-op.
+	again, err := m.CloseUploads(j.ID)
+	if err != nil || again.Status != JobDone {
+		t.Errorf("second CloseUploads: %+v, %v", again, err)
+	}
+}
+
+func TestCompleteEnforcesStorageLimit(t *testing.T) {
+	dir := t.TempDir()
+	lim := testLimits()
+	lim.MaxStoredBytes = 50 // fits the 29-byte input, not a 60-byte output
+	m, err := New(dir, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
+	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader)); err != nil {
+		t.Fatal(err)
+	}
+	task := claim(t, m)
+	_ = task.Input.Close()
+	if err := m.Complete(task.ID, okResponse(60), strings.NewReader(strings.Repeat("x", 60))); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	got, _ := m.Get(j.ID)
+	if got.Files[0].Status != FileFailed || got.Files[0].ErrorCode != "too_large" {
+		t.Errorf("file = %+v, want failed too_large", got.Files[0])
+	}
+	if m.stored != 0 || m.receiving != 0 || countFiles(t, dir) != 0 {
+		t.Errorf("stored=%d receiving=%d files=%d", m.stored, m.receiving, countFiles(t, dir))
+	}
+}
+
+func TestSweepDoesNotWakeWhenIdle(t *testing.T) {
+	m, _, _ := newManager(t)
+	ch := m.Changes()
+	m.Sweep()
+	select {
+	case <-ch:
+		t.Error("Sweep signaled Changes when nothing expired")
+	default:
+	}
+}
+
+func TestTakeDownloadDeletesAlreadyTakenSingleFileJob(t *testing.T) {
+	m, _, _ := newManager(t)
+	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
+	f, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := claim(t, m)
+	_ = task.Input.Close()
+	if err := m.Complete(task.ID, okResponse(4), strings.NewReader("RIFF")); err != nil {
+		t.Fatal(err)
+	}
+	d, err := m.TakeFile(j.ID, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = d.File.Close()
+	d.Release()
+	if _, err := m.TakeDownload(j.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("TakeDownload: err = %v, want ErrNotFound", err)
+	}
+	if m.Stats().Jobs != 0 {
+		t.Errorf("jobs = %d, want 0 after TakeDownload on already-downloaded 1-file job", m.Stats().Jobs)
+	}
+}
+
+func TestSnapshotDeduplicatesOutputNames(t *testing.T) {
+	m, _ := batchManager(t)
+	j, _, _ := m.Create([]byte(`{}`), 2, Naming{}, "c")
+	for _, name := range []string{"a/Photo.png", "b/photo.png"} {
+		if _, err := m.AddFile(j.ID, name, bytes.NewReader(pngHeader)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish(t, m, "png", 1, 1)
+	finish(t, m, "png", 1, 1)
+	got, err := m.Get(j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Files[0].OutputName != "Photo.png" || got.Files[1].OutputName != "photo (2).png" {
+		t.Errorf("snapshot output names = %q, %q", got.Files[0].OutputName, got.Files[1].OutputName)
+	}
+}
