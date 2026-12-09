@@ -92,14 +92,14 @@ func TestSingleFileLifecycle(t *testing.T) {
 		}
 	}
 
-	f, err := m.AddFile(j.ID, "../../etc/Holiday photo.HEIC", bytes.NewReader(pngHeader))
+	f, err := m.AddFile(j.ID, "../../etc/Holiday photo.HEIC", bytes.NewReader(pngHeader), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if f.Status != FileQueued || f.InputFormat != "png" || f.InputBytes != int64(len(pngHeader)) {
 		t.Errorf("file %+v", f)
 	}
-	if _, err := m.AddFile(j.ID, "b.png", bytes.NewReader(pngHeader)); !errors.Is(err, ErrNotOpen) {
+	if _, err := m.AddFile(j.ID, "b.png", bytes.NewReader(pngHeader), -1); !errors.Is(err, ErrNotOpen) {
 		t.Errorf("second upload: err = %v, want ErrNotOpen", err)
 	}
 	if _, err := m.TakeDownload(j.ID); !errors.Is(err, ErrNotReady) {
@@ -151,21 +151,21 @@ func TestSingleFileLifecycle(t *testing.T) {
 func TestUploadRejected(t *testing.T) {
 	m, _, dir := newManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
-	if _, err := m.AddFile(j.ID, "x", strings.NewReader("<svg>")); !errors.Is(err, ErrUnsupported) {
+	if _, err := m.AddFile(j.ID, "x", strings.NewReader("<svg>"), -1); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("svg: err = %v", err)
 	}
 	big := append(bytes.Clone(pngHeader), make([]byte, 1000)...)
-	if _, err := m.AddFile(j.ID, "x", bytes.NewReader(big)); !errors.Is(err, ErrTooLarge) {
+	if _, err := m.AddFile(j.ID, "x", bytes.NewReader(big), -1); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("big: err = %v", err)
 	}
-	if _, err := m.AddFile("nope", "x", bytes.NewReader(pngHeader)); !errors.Is(err, ErrNotFound) {
+	if _, err := m.AddFile("nope", "x", bytes.NewReader(pngHeader), -1); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown job: err = %v", err)
 	}
 	if n := countFiles(t, dir); n != 0 {
 		t.Errorf("%d blobs left, want 0", n)
 	}
 	// A rejected upload does not use up the job's slot.
-	if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Errorf("valid upload after rejects: %v", err)
 	}
 }
@@ -177,7 +177,7 @@ func TestQueueAndJobLimits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader)); err != nil {
+		if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader), -1); err != nil {
 			t.Fatalf("upload %d: %v", i, err)
 		}
 	}
@@ -185,7 +185,7 @@ func TestQueueAndJobLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader)); !errors.Is(err, ErrBusy) {
+	if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader), -1); !errors.Is(err, ErrBusy) {
 		t.Errorf("full queue: err = %v, want ErrBusy", err)
 	}
 	if _, _, err := m.Create([]byte(`{}`), 1, Naming{}, "client"); !errors.Is(err, ErrTooManyJobs) {
@@ -208,19 +208,19 @@ func TestStorageLimit(t *testing.T) {
 	a, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
 	b, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
 	c, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
-	if _, err := m.AddFile(a.ID, "x", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(a.ID, "x", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	// A declared size that does not fit is refused before reading.
-	if _, err := m.AddFileSized(b.ID, "x", bytes.NewReader(pngHeader), 1000); !errors.Is(err, ErrBusy) {
+	if _, err := m.AddFile(b.ID, "x", bytes.NewReader(pngHeader), 1000); !errors.Is(err, ErrBusy) {
 		t.Errorf("declared size: err = %v, want ErrBusy", err)
 	}
-	if _, err := m.AddFileSized(b.ID, "x", bytes.NewReader(pngHeader), int64(len(pngHeader))); err != nil {
+	if _, err := m.AddFile(b.ID, "x", bytes.NewReader(pngHeader), int64(len(pngHeader))); err != nil {
 		t.Fatal(err)
 	}
 	// Without a size, the upload fails when it reaches the limit, and its
 	// partial blob is removed.
-	if _, err := m.AddFile(c.ID, "x", bytes.NewReader(pngHeader)); !errors.Is(err, ErrBusy) {
+	if _, err := m.AddFile(c.ID, "x", bytes.NewReader(pngHeader), -1); !errors.Is(err, ErrBusy) {
 		t.Errorf("overflow: err = %v, want ErrBusy", err)
 	}
 	if n := countFiles(t, dir); n != 2 {
@@ -237,7 +237,7 @@ func TestConcurrencyLimit(t *testing.T) {
 	m, _, _ := newManager(t)
 	for range 2 {
 		j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
-		if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader)); err != nil {
+		if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader), -1); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -259,7 +259,7 @@ func TestConcurrencyLimit(t *testing.T) {
 func TestLeaseTimeoutAndExpiry(t *testing.T) {
 	m, c, dir := newManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
-	if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	task := claim(t, m)
@@ -280,7 +280,7 @@ func TestLeaseTimeoutAndExpiry(t *testing.T) {
 	}
 
 	j2, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
-	if _, err := m.AddFile(j2.ID, "x", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(j2.ID, "x", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	c.t = c.t.Add(2 * time.Minute)
@@ -296,7 +296,7 @@ func TestLeaseTimeoutAndExpiry(t *testing.T) {
 func TestDeleteDiscardsRunningResult(t *testing.T) {
 	m, _, dir := newManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
-	if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	task := claim(t, m)
@@ -324,7 +324,7 @@ func TestInvalidWorkerResult(t *testing.T) {
 		{"bad format", jobproto.Response{Output: &jobproto.ImageInfo{Format: "exe", Width: 1, Height: 1, Pages: 1}, OutputBytes: 1}, "x"},
 	} {
 		j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
-		if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader)); err != nil {
+		if _, err := m.AddFile(j.ID, "x", bytes.NewReader(pngHeader), -1); err != nil {
 			t.Fatal(err)
 		}
 		task := claim(t, m)
@@ -353,11 +353,11 @@ func TestDisabledFormats(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = m.Close() })
 	j, _, _ := m.Create([]byte(`{}`), 2, Naming{}, "client")
-	if _, err := m.AddFile(j.ID, "a.heic", strings.NewReader("\x00\x00\x00\x18ftypheic")); !errors.Is(err, ErrFormatDisabled) {
+	if _, err := m.AddFile(j.ID, "a.heic", strings.NewReader("\x00\x00\x00\x18ftypheic"), -1); !errors.Is(err, ErrFormatDisabled) {
 		t.Errorf("heic: err = %v", err)
 	}
 	// AVIF shares the HEIF container but is not disabled.
-	if _, err := m.AddFile(j.ID, "a.avif", strings.NewReader("\x00\x00\x00\x1cftypavif")); err != nil {
+	if _, err := m.AddFile(j.ID, "a.avif", strings.NewReader("\x00\x00\x00\x1cftypavif"), -1); err != nil {
 		t.Errorf("avif: %v", err)
 	}
 	if n := countFiles(t, dir); n != 1 {
@@ -378,7 +378,7 @@ func TestCloseUploads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	closed, err := m.CloseUploads(j.ID)
@@ -388,7 +388,7 @@ func TestCloseUploads(t *testing.T) {
 	if closed.ExpectedFiles != 1 || closed.Status != JobProcessing {
 		t.Fatalf("after CloseUploads: %+v", closed)
 	}
-	if _, err := m.AddFile(j.ID, "b.png", bytes.NewReader(pngHeader)); !errors.Is(err, ErrNotOpen) {
+	if _, err := m.AddFile(j.ID, "b.png", bytes.NewReader(pngHeader), -1); !errors.Is(err, ErrNotOpen) {
 		t.Errorf("upload after CloseUploads: err = %v, want ErrNotOpen", err)
 	}
 	task := claim(t, m)
@@ -422,7 +422,7 @@ func TestCompleteEnforcesStorageLimit(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = m.Close() })
 	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
-	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	task := claim(t, m)
@@ -453,7 +453,7 @@ func TestSweepDoesNotWakeWhenIdle(t *testing.T) {
 func TestTakeDownloadDeletesAlreadyTakenSingleFileJob(t *testing.T) {
 	m, _, _ := newManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
-	f, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader))
+	f, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +480,7 @@ func TestSnapshotDeduplicatesOutputNames(t *testing.T) {
 	m, _ := batchManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 2, Naming{}, "c")
 	for _, name := range []string{"a/Photo.png", "b/photo.png"} {
-		if _, err := m.AddFile(j.ID, name, bytes.NewReader(pngHeader)); err != nil {
+		if _, err := m.AddFile(j.ID, name, bytes.NewReader(pngHeader), -1); err != nil {
 			t.Fatal(err)
 		}
 	}

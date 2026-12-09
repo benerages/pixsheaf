@@ -39,8 +39,6 @@ const eventPing = 15 * time.Second
 // Options configure the job API.
 type Options struct {
 	Jobs *jobs.Manager
-	// MaxSteps bounds pipeline steps (0: the hard limit).
-	MaxSteps int
 	// MaxWatermarkBytes bounds an image watermark; 0 disables them.
 	MaxWatermarkBytes int
 	// TrustedProxies may set X-Forwarded-For (ADR 0022).
@@ -103,10 +101,6 @@ func (a *jobAPI) withJob(allowCookie bool, next func(http.ResponseWriter, *http.
 
 func (a *jobAPI) capabilities(w http.ResponseWriter, _ *http.Request) {
 	lim := a.m.Limits()
-	maxSteps := pipeline.MaxSteps
-	if a.opts.MaxSteps > 0 && a.opts.MaxSteps < maxSteps {
-		maxSteps = a.opts.MaxSteps
-	}
 	inputs := make([]api.InputFormat, 0, 10)
 	for _, f := range []api.InputFormat{"jpeg", "png", "webp", "gif", "tiff", "bmp", "avif", "heif", "jxl", "zip"} {
 		if !slices.Contains(lim.DisabledFormats, string(f)) {
@@ -125,7 +119,7 @@ func (a *jobAPI) capabilities(w http.ResponseWriter, _ *http.Request) {
 			MaxInputPixels:    int(lim.MaxInputPixels),
 			MaxOutputPixels:   int(lim.MaxOutputPixels),
 			MaxFrames:         lim.MaxFrames,
-			MaxSteps:          maxSteps,
+			MaxSteps:          pipeline.MaxSteps,
 			MaxWatermarkBytes: a.opts.MaxWatermarkBytes,
 			MaxArchiveBytes:   int(lim.MaxArchiveBytes),
 			MaxArchiveEntries: lim.MaxArchiveEntries,
@@ -214,7 +208,7 @@ func (a *jobAPI) createJob(w http.ResponseWriter, r *http.Request) {
 // checkPipeline validates a pipeline with the operator limits. Pointers
 // are relative to the request body.
 func (a *jobAPI) checkPipeline(raw json.RawMessage) []api.ValidationError {
-	lim := pipeline.Limits{MaxSteps: a.opts.MaxSteps, MaxWatermarkBytes: a.opts.MaxWatermarkBytes}
+	lim := pipeline.Limits{MaxWatermarkBytes: a.opts.MaxWatermarkBytes}
 	p, err := pipeline.Parse(raw, lim)
 	var perr *pipeline.Error
 	if errors.As(err, &perr) {
@@ -296,7 +290,7 @@ func (a *jobAPI) uploadFile(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	// The request's length bounds the file; -1 if it was sent chunked.
-	f, err := a.m.AddFileSized(id, name, part, r.ContentLength)
+	f, err := a.m.AddFile(id, name, part, r.ContentLength)
 	var mbe *http.MaxBytesError
 	switch {
 	case err == nil:

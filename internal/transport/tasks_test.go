@@ -44,7 +44,7 @@ func TestClaimAndReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 
@@ -76,7 +76,7 @@ func TestClaimAndReport(t *testing.T) {
 func TestClaimRefusesLargeInput(t *testing.T) {
 	m, c := serveTasks(t)
 	j, _, _ := m.Create([]byte(`{}`), 1, jobs.Naming{}, "client")
-	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Claim(t.Context(), c, 10); err == nil {

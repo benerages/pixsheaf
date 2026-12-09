@@ -305,14 +305,8 @@ func (m *Manager) CloseUploads(id string) (Job, error) {
 	return j.snapshot(), nil
 }
 
-// AddFile stores an upload of unknown size and queues it; see
-// AddFileSized.
-func (m *Manager) AddFile(id, uploadedName string, r io.Reader) (File, error) {
-	return m.AddFileSized(id, uploadedName, r, -1)
-}
-
-// AddFileSized stores an upload and queues it. r must already be limited
-// by the caller to about MaxUploadBytes; AddFileSized enforces the exact
+// AddFile stores an upload and queues it. r must already be limited
+// by the caller to about MaxUploadBytes; AddFile enforces the exact
 // limit. size is an upper bound of the upload's length, such as the
 // request's Content-Length, or -1 if unknown.
 //
@@ -320,7 +314,7 @@ func (m *Manager) AddFile(id, uploadedName string, r io.Reader) (File, error) {
 // slow uploads cannot hold storage they never fill. An upload that would
 // overflow the storage gets ErrBusy: before it starts if size says so,
 // otherwise as soon as it reaches the limit.
-func (m *Manager) AddFileSized(id, uploadedName string, r io.Reader, size int64) (File, error) {
+func (m *Manager) AddFile(id, uploadedName string, r io.Reader, size int64) (File, error) {
 	m.mu.Lock()
 	j, ok := m.jobs[id]
 	switch {

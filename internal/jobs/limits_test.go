@@ -47,17 +47,17 @@ func TestSlowUploadsDoNotBlockOthers(t *testing.T) {
 	for range 3 {
 		pr, pw := io.Pipe()
 		writers = append(writers, pw)
-		wg.Go(func() { _, _ = m.AddFileSized(slow.ID, "a.png", pr, 1000) })
+		wg.Go(func() { _, _ = m.AddFile(slow.ID, "a.png", pr, 1000) })
 		// The sniffed head arrives, then the upload stalls.
 		if _, err := pw.Write(append(append([]byte{}, pngHeader...), "pad"...)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := m.AddFile(slow.ID, "a.png", bytes.NewReader(pngHeader)); !errors.Is(err, ErrBusy) {
+	if _, err := m.AddFile(slow.ID, "a.png", bytes.NewReader(pngHeader), -1); !errors.Is(err, ErrBusy) {
 		t.Errorf("fourth upload of one client: err = %v, want ErrBusy", err)
 	}
 	other, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "other")
-	if _, err := m.AddFile(other.ID, "b.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(other.ID, "b.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Errorf("upload of another client while three uploads stall: %v", err)
 	}
 	for _, w := range writers {
@@ -79,23 +79,23 @@ func TestClientQueueLimit(t *testing.T) {
 	m, _ := limitsManager(t, lim)
 	first, _, _ := m.Create([]byte(`{}`), 10, Naming{}, "greedy")
 	for i := range 10 {
-		if _, err := m.AddFile(first.ID, "a.png", bytes.NewReader(pngHeader)); err != nil {
+		if _, err := m.AddFile(first.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
 			t.Fatalf("upload %d of a full batch: %v", i, err)
 		}
 	}
 	second, _, _ := m.Create([]byte(`{}`), 10, Naming{}, "greedy")
-	if _, err := m.AddFile(second.ID, "a.png", bytes.NewReader(pngHeader)); !errors.Is(err, ErrBusy) {
+	if _, err := m.AddFile(second.ID, "a.png", bytes.NewReader(pngHeader), -1); !errors.Is(err, ErrBusy) {
 		t.Errorf("upload beyond the client's share: err = %v, want ErrBusy", err)
 	}
 	other, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "other")
-	if _, err := m.AddFile(other.ID, "b.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(other.ID, "b.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Errorf("upload of another client: %v", err)
 	}
 	// Once a file of the greedy client is processed, it may upload again.
 	for range 2 {
 		finish(t, m, "webp", 1, 1)
 	}
-	if _, err := m.AddFile(second.ID, "a.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(second.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Errorf("upload after processing: %v", err)
 	}
 }
@@ -107,7 +107,7 @@ func TestArchiveEntriesIgnoreClientQueueLimit(t *testing.T) {
 	lim.MaxQueuedPerClient = 2
 	m, _ := limitsManager(t, lim)
 	j, _, _ := m.Create([]byte(`{}`), 2, Naming{}, "c")
-	if _, err := m.AddFile(j.ID, "photos.zip", bytes.NewReader(zipHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "photos.zip", bytes.NewReader(zipHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	task := claimTask(t, m)
@@ -124,7 +124,7 @@ func TestArchiveEntriesIgnoreClientQueueLimit(t *testing.T) {
 	if n := m.queue.clientLen("c"); n != 3 {
 		t.Fatalf("%d queued entries, want 3", n)
 	}
-	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader)); !errors.Is(err, ErrBusy) {
+	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1); !errors.Is(err, ErrBusy) {
 		t.Errorf("upload while the archive's images wait: err = %v, want ErrBusy", err)
 	}
 }
@@ -150,7 +150,7 @@ func TestFullBatchRunsThrough(t *testing.T) {
 		wg.Go(func() {
 			for range files {
 				img := append(append([]byte{}, pngHeader...), strings.Repeat("x", 10)...)
-				if _, err := m.AddFileSized(j.ID, "photo.png", bytes.NewReader(img), int64(len(img))+200); err != nil {
+				if _, err := m.AddFile(j.ID, "photo.png", bytes.NewReader(img), int64(len(img))+200); err != nil {
 					mu.Lock()
 					errs = append(errs, err)
 					mu.Unlock()

@@ -34,7 +34,7 @@ func claimTask(t *testing.T, m *Manager) Task {
 func TestArchiveUpload(t *testing.T) {
 	m, dir := archiveManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 1, Naming{Pattern: "{index}-{name}", KeepFolders: true}, "c")
-	f, err := m.AddFile(j.ID, "photos.zip", bytes.NewReader(zipHeader))
+	f, err := m.AddFile(j.ID, "photos.zip", bytes.NewReader(zipHeader), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestArchiveRejectedResults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.AddFile(j.ID, "x.zip", bytes.NewReader(zipHeader)); err != nil {
+		if _, err := m.AddFile(j.ID, "x.zip", bytes.NewReader(zipHeader), -1); err != nil {
 			t.Fatal(err)
 		}
 		task := claimTask(t, m)
@@ -121,7 +121,7 @@ func TestArchiveRejectedResults(t *testing.T) {
 func TestArchiveWorkerError(t *testing.T) {
 	m, _ := archiveManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "c")
-	if _, err := m.AddFile(j.ID, "x.zip", bytes.NewReader(zipHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "x.zip", bytes.NewReader(zipHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	task := claimTask(t, m)
@@ -139,12 +139,12 @@ func TestArchiveSizeLimit(t *testing.T) {
 	m, _ := archiveManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "c")
 	big := append(bytes.Clone(zipHeader), make([]byte, 2000)...)
-	if _, err := m.AddFile(j.ID, "x.zip", bytes.NewReader(big)); err == nil {
+	if _, err := m.AddFile(j.ID, "x.zip", bytes.NewReader(big), -1); err == nil {
 		t.Error("archive above MaxArchiveBytes accepted")
 	}
 	// An image above MaxUploadBytes but below MaxArchiveBytes is still too large.
 	img := append(bytes.Clone(pngHeader), make([]byte, 1500)...)
-	if _, err := m.AddFile(j.ID, "x.png", bytes.NewReader(img)); err == nil {
+	if _, err := m.AddFile(j.ID, "x.png", bytes.NewReader(img), -1); err == nil {
 		t.Error("image above MaxUploadBytes accepted")
 	}
 }
@@ -153,13 +153,13 @@ func TestArchiveSkipsCountInMetricsAndReChecksJobBytes(t *testing.T) {
 	m, dir := archiveManager(t)
 	m.lim.MaxJobBytes = 100 // fits archive header (40B) + one PNG (29B), not 4 PNGs
 	j, _, _ := m.Create([]byte(`{}`), 2, Naming{}, "c")
-	if _, err := m.AddFile(j.ID, "a.zip", bytes.NewReader(zipHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "a.zip", bytes.NewReader(zipHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	task := claimTask(t, m)
 	// Another image arrives in the same job while the archive is being unpacked,
 	// consuming 29 bytes of MaxJobBytes (remaining: 71 bytes -> 2 PNGs fit, 3rd does not).
-	if _, err := m.AddFile(j.ID, "extra.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "extra.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	png := string(pngHeader)

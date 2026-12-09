@@ -49,11 +49,11 @@ func TestFairQueueAlternatesClients(t *testing.T) {
 	big, _, _ := m.Create([]byte(`{}`), 5, Naming{}, "big")
 	small, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "small")
 	for range 5 {
-		if _, err := m.AddFile(big.ID, "b.png", bytes.NewReader(pngHeader)); err != nil {
+		if _, err := m.AddFile(big.ID, "b.png", bytes.NewReader(pngHeader), -1); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := m.AddFile(small.ID, "s.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(small.ID, "s.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	m.lim.MaxConcurrency = 10
@@ -110,7 +110,7 @@ func TestBatchDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"trip/day 1/IMG.heic", "trip/IMG.heic", "broken.png", "x.png"} {
-		if _, err := m.AddFile(j.ID, name, bytes.NewReader(pngHeader)); err != nil {
+		if _, err := m.AddFile(j.ID, name, bytes.NewReader(pngHeader), -1); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -161,7 +161,7 @@ func TestBatchNamesAreUnique(t *testing.T) {
 	m, _ := batchManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 3, Naming{}, "c")
 	for _, name := range []string{"a/Photo.png", "b/photo.png", "PHOTO.jpg"} {
-		if _, err := m.AddFile(j.ID, name, bytes.NewReader(pngHeader)); err != nil {
+		if _, err := m.AddFile(j.ID, name, bytes.NewReader(pngHeader), -1); err != nil {
 			t.Fatal(err)
 		}
 	}
