@@ -75,13 +75,10 @@ func TestArchiveUpload(t *testing.T) {
 
 	finish(t, m, "webp", 1, 1)
 	finish(t, m, "webp", 1, 1)
-	d, err := m.TakeDownload(j.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := takeArchive(t, m, j.ID)
 	// A job with one expected upload that was an archive downloads a ZIP;
 	// {index} counts images only.
-	if !d.IsArchive() || len(d.Entries) != 2 || d.Entries[0].Path != "a/1-one.webp" || d.Entries[1].Path != "b/4-two.webp" {
+	if len(d.Entries) != 2 || d.Entries[0].Path != "a/1-one.webp" || d.Entries[1].Path != "b/4-two.webp" {
 		t.Errorf("download entries %+v", d.Entries)
 	}
 	d.Release()

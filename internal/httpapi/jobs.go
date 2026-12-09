@@ -370,11 +370,12 @@ func (a *jobAPI) download(w http.ResponseWriter, _ *http.Request, id string) {
 		return
 	}
 	defer d.Release()
-	if d.IsArchive() {
+	switch d := d.(type) {
+	case *jobs.ArchiveDownload:
 		a.sendArchive(w, d)
-		return
+	case *jobs.FileDownload:
+		a.sendFile(w, d)
 	}
-	a.sendFile(w, d)
 }
 
 func (a *jobAPI) downloadFile(w http.ResponseWriter, r *http.Request, id string) {
@@ -401,7 +402,7 @@ func (a *jobAPI) downloadFile(w http.ResponseWriter, r *http.Request, id string)
 }
 
 // sendFile streams one result.
-func (a *jobAPI) sendFile(w http.ResponseWriter, d jobs.Download) {
+func (a *jobAPI) sendFile(w http.ResponseWriter, d *jobs.FileDownload) {
 	defer func() { _ = d.File.Close() }()
 	h := w.Header()
 	h.Set("Content-Type", d.ContentType)
@@ -484,7 +485,7 @@ func contentDisposition(name string) string {
 // before the first entry, so an error after it aborts the connection: a
 // cleanly ended response would hand the client a truncated archive as a
 // successful download, and the results are gone after it.
-func (a *jobAPI) sendArchive(w http.ResponseWriter, d jobs.Download) {
+func (a *jobAPI) sendArchive(w http.ResponseWriter, d *jobs.ArchiveDownload) {
 	h := w.Header()
 	h.Set("Content-Type", "application/zip")
 	h.Set("Content-Disposition", contentDisposition("pixsheaf-"+d.Created.UTC().Format("2006-01-02")+".zip"))
@@ -533,7 +534,7 @@ func (a *jobAPI) addEntry(zw *zip.Writer, e jobs.ZipEntry, modified time.Time) e
 }
 
 // toReport builds report.json (schema Report).
-func toReport(d jobs.Download) api.Report {
+func toReport(d *jobs.ArchiveDownload) api.Report {
 	r := api.Report{JobId: d.JobID, CreatedAt: d.Created.UTC(), Files: make([]api.ReportEntry, 0, len(d.Files))}
 	inZip := map[int]bool{}
 	for _, e := range d.Entries {

@@ -128,9 +128,13 @@ func TestSingleFileLifecycle(t *testing.T) {
 		t.Errorf("%d blobs after processing, want 1 (the output)", n)
 	}
 
-	d, err := m.TakeDownload(j.ID)
+	dl, err := m.TakeDownload(j.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	d, ok := dl.(*FileDownload)
+	if !ok {
+		t.Fatalf("download is %T, want *FileDownload", dl)
 	}
 	body, _ := io.ReadAll(d.File)
 	_ = d.File.Close()
@@ -140,8 +144,13 @@ func TestSingleFileLifecycle(t *testing.T) {
 	if _, err := m.TakeDownload(j.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("second download: err = %v, want ErrNotFound", err)
 	}
-	if n := countFiles(t, dir); n != 0 {
-		t.Errorf("%d blobs after download, want 0", n)
+	// The result counts against the storage until the download is released.
+	if n := countFiles(t, dir); n != 1 || m.Stats().StoredBytes != 5 {
+		t.Errorf("%d blobs, %d bytes stored while downloading, want 1 and 5", n, m.Stats().StoredBytes)
+	}
+	d.Release()
+	if n := countFiles(t, dir); n != 0 || m.Stats().StoredBytes != 0 {
+		t.Errorf("%d blobs, %d bytes stored after release, want 0", n, m.Stats().StoredBytes)
 	}
 	if err := m.Complete(task.ID, okResponse(5), strings.NewReader("RIFFx")); !errors.Is(err, ErrUnknownTask) {
 		t.Errorf("second result: err = %v, want ErrUnknownTask", err)

@@ -642,24 +642,46 @@ func (m *Manager) removeOutput(f *file) {
 	}
 }
 
-// Download is the result of a done job: one file for a job created with
-// one expected image upload, otherwise the entries of a ZIP archive.
-type Download struct {
-	// Single result.
+// Download is the result of a done job: a *FileDownload for a job
+// created with one expected image upload, otherwise an *ArchiveDownload.
+// The caller sends it and then calls Release.
+type Download interface {
+	// Release deletes the results of the download. It must be called once
+	// the download has been sent (or has failed).
+	Release()
+	isDownload()
+}
+
+// FileDownload is one result, sent as is.
+type FileDownload struct {
 	File        *os.File
 	Size        int64
 	Name        string
 	ContentType string
+	release     func()
+}
 
-	// Archive: the processed files with their paths inside the archive,
-	// and every file of the job for the report.
+// Release deletes the result.
+func (d *FileDownload) Release() { d.release() }
+
+func (*FileDownload) isDownload() {}
+
+// ArchiveDownload is the results of a job, sent as a ZIP archive.
+type ArchiveDownload struct {
+	// Entries are the processed files with their paths inside the archive.
 	Entries []ZipEntry
+	// Files are all files of the job, for the report; OutputName is set
+	// for the files in Entries only.
 	Files   []File
 	JobID   string
 	Created time.Time
-
 	release func()
 }
+
+// Release deletes the results in the archive.
+func (d *ArchiveDownload) Release() { d.release() }
+
+func (*ArchiveDownload) isDownload() {}
 
 // ZipEntry is one result inside a ZIP download.
 type ZipEntry struct {
@@ -669,51 +691,56 @@ type ZipEntry struct {
 	blob  string
 }
 
-// IsArchive reports whether the download is a ZIP archive.
-func (d Download) IsArchive() bool { return d.File == nil }
-
-// Release deletes the results of the download. It must be called once the
-// download has been sent (or has failed).
-func (d Download) Release() {
-	if d.release != nil {
-		d.release()
-	}
-}
-
 // TakeFile hands out the result of one done file once, for example a
 // single file of a batch. The result is deleted when Release is called;
 // the file stays in the job with downloaded set, and the job's ZIP
 // download leaves it out.
-func (m *Manager) TakeFile(jobID, fileID string) (Download, error) {
+func (m *Manager) TakeFile(jobID, fileID string) (*FileDownload, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	f, err := m.fileLocked(jobID, fileID)
 	if err != nil || f.job.downloading {
-		return Download{}, ErrNotFound
+		return nil, ErrNotFound
 	}
 	switch {
 	case f.downloaded:
-		return Download{}, ErrNotFound
+		return nil, ErrNotFound
 	case f.status != FileDone:
-		return Download{}, ErrNotReady
+		return nil, ErrNotReady
 	}
+	d, err := m.takeOutput(f)
+	if err != nil {
+		return nil, err
+	}
+	f.downloaded = true
+	m.signal()
+	return d, nil
+}
+
+// takeOutput opens the result of f and detaches it from f, so that
+// deleting the job keeps it until the download is released; it stays
+// counted in the stored bytes until then. m.mu must be held.
+func (m *Manager) takeOutput(f *file) (*FileDownload, error) {
 	out, err := m.root.Open(f.output)
 	if err != nil {
-		return Download{}, err
+		return nil, err
 	}
-	name := f.outputName(uniqueNames{})
 	blob, size := f.output, f.outBytes
-	f.output, f.downloaded = "", true
-	m.signal()
-	return Download{
-		File: out, Size: size, Name: path.Base(name), ContentType: ContentType(f.out.Format),
-		release: func() {
-			m.mu.Lock()
-			defer m.mu.Unlock()
-			_ = m.root.Remove(blob)
-			m.stored -= size
-		},
+	f.output = ""
+	return &FileDownload{
+		File: out, Size: size, Name: path.Base(f.outputName(uniqueNames{})), ContentType: ContentType(f.out.Format),
+		release: func() { m.releaseBlobs(ZipEntry{blob: blob, Size: size}) },
 	}, nil
+}
+
+// releaseBlobs deletes detached results and stops counting their bytes.
+func (m *Manager) releaseBlobs(entries ...ZipEntry) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range entries {
+		_ = m.root.Remove(e.blob)
+		m.stored -= e.Size
+	}
 }
 
 // OpenEntry opens a result of an archive download for reading.
@@ -729,10 +756,10 @@ func (m *Manager) TakeDownload(id string) (Download, error) {
 	defer m.mu.Unlock()
 	j, ok := m.jobs[id]
 	if !ok || j.downloading {
-		return Download{}, ErrNotFound
+		return nil, ErrNotFound
 	}
 	if j.status() != JobDone {
-		return Download{}, ErrNotReady
+		return nil, ErrNotReady
 	}
 
 	if j.expected == 1 && len(j.files) == 1 && j.files[0].kind == KindImage {
@@ -741,54 +768,39 @@ func (m *Manager) TakeDownload(id string) (Download, error) {
 			// The sole result was already taken via TakeFile; remove the job
 			// so it does not occupy a client job slot until TTL.
 			m.deleteLocked(j)
-			return Download{}, ErrNotFound
+			return nil, ErrNotFound
 		}
 		if f.status != FileDone {
-			return Download{}, ErrNoResult
+			return nil, ErrNoResult
 		}
-		out, err := m.root.Open(f.output)
+		d, err := m.takeOutput(f)
 		if err != nil {
-			return Download{}, err
+			return nil, err
 		}
-		name := f.outputName(uniqueNames{})
 		j.downloading = true
 		m.deleteLocked(j)
-		// The open descriptor keeps the data readable after the unlink.
-		return Download{
-			File: out, Size: f.outBytes, Name: path.Base(name),
-			ContentType: ContentType(f.out.Format),
-		}, nil
+		return d, nil
 	}
 
 	// One pass names the archive entries and takes the snapshots for the
 	// report; only files in the archive get an OutputName.
-	d := Download{JobID: j.id, Created: j.created, Files: make([]File, 0, len(j.files))}
+	d := &ArchiveDownload{JobID: j.id, Created: j.created, Files: make([]File, 0, len(j.files))}
 	names := uniqueNames{}
-	var blobs []*file
 	j.eachImagePosition(func(f *file, index, total int) {
 		s := f.snapshotUnnamed()
 		if f.status == FileDone && f.output != "" {
 			s.OutputName = f.outputNameAt(index, total, names)
 			d.Entries = append(d.Entries, ZipEntry{Path: s.OutputName, Index: f.index, Size: f.outBytes, blob: f.output})
-			blobs = append(blobs, f)
+			// Detach the result so that deleting the job keeps it until
+			// Release.
+			f.output = ""
 		}
 		d.Files = append(d.Files, s)
 	})
 	j.downloading = true
-	// Detach the results so that deleting the job keeps them until Release.
-	for _, f := range blobs {
-		f.output = ""
-	}
 	m.deleteLocked(j)
 	entries := d.Entries
-	d.release = func() {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		for _, e := range entries {
-			_ = m.root.Remove(e.blob)
-			m.stored -= e.Size
-		}
-	}
+	d.release = func() { m.releaseBlobs(entries...) }
 	return d, nil
 }
 

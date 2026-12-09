@@ -165,11 +165,8 @@ func TestFullBatchRunsThrough(t *testing.T) {
 	for range 50 {
 		finish(t, m, "webp", 1, 1)
 	}
-	d, err := m.TakeDownload(j.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !d.IsArchive() || len(d.Entries) != 50 {
+	d := takeArchive(t, m, j.ID)
+	if len(d.Entries) != 50 {
 		t.Fatalf("download has %d entries, want 50", len(d.Entries))
 	}
 	d.Release()

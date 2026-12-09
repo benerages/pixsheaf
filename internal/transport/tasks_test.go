@@ -62,10 +62,12 @@ func TestClaimAndReport(t *testing.T) {
 	if err := Report(t.Context(), c, task.ID, resp, []byte("result")); err == nil {
 		t.Error("second report accepted")
 	}
-	d, err := m.TakeDownload(j.ID)
+	dl, err := m.TakeDownload(j.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	d := dl.(*jobs.FileDownload)
+	defer d.Release()
 	body, _ := io.ReadAll(d.File)
 	_ = d.File.Close()
 	if string(body) != "result" {
