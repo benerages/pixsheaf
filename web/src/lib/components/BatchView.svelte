@@ -290,7 +290,7 @@
           type="button"
           class="btn-primary"
           onclick={start}
-          disabled={batch.rows.length === 0 || editor.patternProblem !== null}
+          disabled={batch.starting || batch.rows.length === 0 || editor.patternProblem !== null}
         >
           {#if images === 0 && archives > 0}
             {archives === 1

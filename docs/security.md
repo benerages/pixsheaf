@@ -66,6 +66,7 @@ ASVS references are to **OWASP ASVS 5.0 chapter V5 (File Handling)** ([ASVS 5.0 
 | T3 | Pipeline or preset JSON injects oversized or unexpected parameters | JSON Schema 2020-12 with `additionalProperties: false`; limits on steps, dimensions, and watermark size | Project §Input; ADR 0009 |
 | T4 | A compromised worker tampers with other jobs' data through the shared volume | Stream payloads over the socket, never through shared files; per-job tmpfs directory restricted by Landlock in the child | ADR 0006/0007 |
 | T5 | Dependency or Action tag hijack (as with Trivy and TanStack) | SHA pins plus `actions.lock`; `--frozen-lockfile`; 7-day minimum release age; `blockExoticSubdeps`; `allowBuilds` allowlist | Project §Supply chain; ADR 0013 |
+| T6 | A compromised job process signals (kills) other jobs of the same worker | Landlock signal scoping (ABI ≥ 6, Linux 6.12); the worker logs a warning at startup when the kernel lacks it. seccomp cannot deny `kill` or `tgkill`, because the Go runtime signals its own threads with them | ADR 0006 |
 
 **Repudiation**
 

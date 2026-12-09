@@ -108,7 +108,10 @@ type Step = Pipeline["steps"][number];
 
 function encoderParams(s: Settings, format: OutputFormat): Record<string, unknown> {
   const params: Record<string, unknown> = { format };
-  if (losslessFormats.has(format) && s.lossless) {
+  // Lossless is offered only for an explicit WebP or JPEG XL output; with
+  // "keep format" a value left over from an earlier choice must not
+  // override the chosen quality or target size.
+  if (s.format !== "keep" && losslessFormats.has(format) && s.lossless) {
     params.lossless = true;
   } else if (s.compression === "quality" && lossyFormats.has(format)) {
     params.quality = s.quality;

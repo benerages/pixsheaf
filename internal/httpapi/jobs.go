@@ -331,6 +331,11 @@ func (a *jobAPI) uploadFile(w http.ResponseWriter, r *http.Request, id string) {
 		writeProblem(w, http.StatusInternalServerError, codeInternal, "")
 		return
 	}
+	// The server's WriteTimeout runs from the end of the request headers, so
+	// a long upload would leave no time for this reply: the client would see
+	// a failure for a file that is stored and gets processed. Give the reply
+	// its own deadline.
+	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
 	w.Header().Set("Location", "/api/v1/jobs/"+id+"/files/"+f.ID)
 	writeJSON(w, http.StatusCreated, toAPIFile(f))
 }
@@ -482,7 +487,10 @@ func contentDisposition(name string) string {
 
 // sendArchive streams the results and report.json as a ZIP archive.
 // Images are stored without compression (they are compressed already);
-// nothing is buffered beyond the copy buffer.
+// nothing is buffered beyond the copy buffer. The status line is sent
+// before the first entry, so an error after it aborts the connection: a
+// cleanly ended response would hand the client a truncated archive as a
+// successful download, and the results are gone after it.
 func (a *jobAPI) sendArchive(w http.ResponseWriter, d jobs.Download) {
 	h := w.Header()
 	h.Set("Content-Type", "application/zip")
@@ -490,14 +498,14 @@ func (a *jobAPI) sendArchive(w http.ResponseWriter, d jobs.Download) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.WriteHeader(http.StatusOK)
-	rc := http.NewResponseController(w)
 
-	zw := zip.NewWriter(w)
+	// The deadline moves while bytes flow, as for single downloads, so a
+	// large entry over a slow link is not cut off while a stall still is.
+	zw := zip.NewWriter(&deadlineWriter{w: w, rc: http.NewResponseController(w), d: writeTimeout})
 	for _, e := range d.Entries {
-		_ = rc.SetWriteDeadline(time.Now().Add(2 * time.Minute))
 		if err := a.addEntry(zw, e, d.Created); err != nil {
 			a.logger.Warn("archive download interrupted", "err", err)
-			return
+			panic(http.ErrAbortHandler)
 		}
 	}
 	report, err := json.MarshalIndent(toReport(d), "", "  ")
@@ -513,6 +521,7 @@ func (a *jobAPI) sendArchive(w http.ResponseWriter, d jobs.Download) {
 	}
 	if err != nil {
 		a.logger.Warn("archive download interrupted", "err", err)
+		panic(http.ErrAbortHandler)
 	}
 }
 

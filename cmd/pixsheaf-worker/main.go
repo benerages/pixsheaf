@@ -100,6 +100,9 @@ func run() int {
 	}
 	if report.LandlockABI == 0 {
 		logger.Warn("Landlock is unavailable; job processes run with seccomp and resource limits only")
+	} else if !report.SignalsScoped() {
+		logger.Warn("Landlock cannot scope signals on this kernel; a compromised job process could signal other jobs of this worker (needs Landlock ABI 6, Linux 6.12 or later)",
+			"landlock_abi", report.LandlockABI)
 	}
 
 	runners := runners{
