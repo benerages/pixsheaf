@@ -26,7 +26,7 @@ func (m *Manager) Stats() Stats {
 	return Stats{
 		Jobs:        len(m.jobs),
 		QueuedFiles: m.queue.len(),
-		InFlight:    m.inFlight,
+		InFlight:    len(m.leases),
 		StoredBytes: m.stored,
 		FilesDone:   m.filesDone,
 		FilesFailed: failed,

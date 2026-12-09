@@ -115,12 +115,14 @@ type Manager struct {
 	mu    sync.Mutex
 	jobs  map[string]*job
 	queue *fairQueue
-	// clientJobs counts the open jobs per client, clientUploads the
-	// uploads in progress per client.
+	// clientJobs counts the open jobs per client; addJob and removeJob
+	// change it together with jobs. clientUploads counts the uploads in
+	// progress per client.
 	clientJobs    map[string]int
 	clientUploads map[string]int
-	leases        map[string]*lease
-	inFlight      int
+	// leases are the files held by workers; their number is bounded by
+	// MaxConcurrency.
+	leases map[string]*lease
 	// stored counts the bytes of all blobs; receiving the bytes written so
 	// far by uploads in progress.
 	stored    int64
@@ -260,8 +262,7 @@ func (m *Manager) Create(pipeline json.RawMessage, expected int, naming Naming, 
 	if m.clientJobs[client] >= m.lim.MaxJobsPerClient {
 		return Job{}, "", ErrClientJobs
 	}
-	m.jobs[id] = j
-	m.clientJobs[client]++
+	m.addJob(j)
 	return j.snapshot(), token, nil
 }
 
@@ -474,7 +475,7 @@ func (m *Manager) Claim(ctx context.Context) (Task, error) {
 			m.mu.Unlock()
 			return Task{}, ErrShuttingDown
 		}
-		if m.queue.len() > 0 && m.inFlight < m.lim.MaxConcurrency {
+		if m.queue.len() > 0 && len(m.leases) < m.lim.MaxConcurrency {
 			f := m.queue.pop()
 			in, err := m.root.Open(f.input)
 			if err != nil {
@@ -503,7 +504,6 @@ func (m *Manager) Claim(ctx context.Context) (Task, error) {
 			id := newID()
 			f.status = FileProcessing
 			m.leases[id] = &lease{file: f, deadline: m.now().Add(m.lim.LeaseTimeout)}
-			m.inFlight++
 			t := Task{ID: id, Input: in, Request: req}
 			m.mu.Unlock()
 			return t, nil
@@ -525,7 +525,6 @@ func (m *Manager) Complete(taskID string, resp jobproto.Response, output io.Read
 	l, ok := m.leases[taskID]
 	if ok {
 		delete(m.leases, taskID)
-		m.inFlight--
 		m.signal()
 	}
 	m.mu.Unlock()
@@ -794,6 +793,20 @@ func (m *Manager) TakeDownload(id string) (Download, error) {
 	return d, nil
 }
 
+// addJob registers j and counts it for its client. m.mu must be held.
+func (m *Manager) addJob(j *job) {
+	m.jobs[j.id] = j
+	m.clientJobs[j.client]++
+}
+
+// removeJob unregisters j and its count for its client. m.mu must be held.
+func (m *Manager) removeJob(j *job) {
+	delete(m.jobs, j.id)
+	if m.clientJobs[j.client]--; m.clientJobs[j.client] <= 0 {
+		delete(m.clientJobs, j.client)
+	}
+}
+
 // Delete cancels a job and removes all of its data.
 func (m *Manager) Delete(id string) error {
 	m.mu.Lock()
@@ -810,11 +823,8 @@ func (m *Manager) Delete(id string) error {
 // worker holds are discarded when the worker reports. m.mu must be held.
 func (m *Manager) deleteLocked(j *job) {
 	j.canceled = true
-	delete(m.jobs, j.id)
+	m.removeJob(j)
 	m.queue.remove(func(f *file) bool { return f.job == j })
-	if m.clientJobs[j.client]--; m.clientJobs[j.client] <= 0 {
-		delete(m.clientJobs, j.client)
-	}
 	for _, f := range j.files {
 		m.removeInput(f)
 		m.removeOutput(f)
@@ -887,7 +897,6 @@ func (m *Manager) Sweep() {
 	for id, l := range m.leases {
 		if now.After(l.deadline) {
 			delete(m.leases, id)
-			m.inFlight--
 			m.failLocked(l.file, jobproto.CodeTimeout, "processing took too long")
 			changed = true
 		}
