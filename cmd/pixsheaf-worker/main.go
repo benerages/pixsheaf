@@ -27,6 +27,7 @@ import (
 	"github.com/benerages/pixsheaf/internal/imaging"
 	"github.com/benerages/pixsheaf/internal/jobexec"
 	"github.com/benerages/pixsheaf/internal/jobproto"
+	"github.com/benerages/pixsheaf/internal/sandbox"
 	"github.com/benerages/pixsheaf/internal/selfcheck"
 	"github.com/benerages/pixsheaf/internal/transport"
 	"github.com/benerages/pixsheaf/internal/version"
@@ -100,7 +101,7 @@ func run() int {
 	}
 	if report.LandlockABI == 0 {
 		logger.Warn("Landlock is unavailable; job processes run with seccomp and resource limits only")
-	} else if !report.SignalsScoped() {
+	} else if !sandbox.SignalsScoped(report) {
 		logger.Warn("Landlock cannot scope signals on this kernel; a compromised job process could signal other jobs of this worker (needs Landlock ABI 6, Linux 6.12 or later)",
 			"landlock_abi", report.LandlockABI)
 	}

@@ -18,6 +18,8 @@ import (
 	seccomp "github.com/elastic/go-seccomp-bpf"
 	"github.com/landlock-lsm/go-landlock/landlock"
 	"golang.org/x/sys/unix"
+
+	"github.com/benerages/pixsheaf/internal/jobproto"
 )
 
 // Limits configures Apply.
@@ -132,29 +134,9 @@ func setRlimits(l Limits) error {
 }
 
 // Report describes the restrictions observed inside the calling process.
-type Report struct {
-	// LandlockABI is the Landlock ABI version the kernel supports; 0 means
-	// Landlock is unavailable.
-	LandlockABI int `json:"landlockAbi"`
-	// SocketDenied: creating a socket fails with EPERM (seccomp).
-	SocketDenied bool `json:"socketDenied"`
-	// ExecDenied: execve fails with EPERM (seccomp).
-	ExecDenied bool `json:"execDenied"`
-	// PidfdDenied: pidfd_open fails with EPERM (seccomp), so the process
-	// cannot take file descriptors from other processes.
-	PidfdDenied bool `json:"pidfdDenied"`
-	// FileCreateDenied: creating a file in the temporary directory fails
-	// (Landlock).
-	FileCreateDenied bool `json:"fileCreateDenied"`
-	// OutsideReadDenied: listing "/" fails (Landlock).
-	OutsideReadDenied bool `json:"outsideReadDenied"`
-
-	CoreLimit      uint64 `json:"coreLimit"`
-	FileSizeLimit  uint64 `json:"fileSizeLimit"`
-	OpenFilesLimit uint64 `json:"openFilesLimit"`
-	MemoryLimit    uint64 `json:"memoryLimit"`
-	CPULimit       uint64 `json:"cpuLimit"`
-}
+// It is the jobproto type, so that the job process can send it without the
+// protocol depending on this package.
+type Report = jobproto.SandboxReport
 
 // SignalScopeABI is the first Landlock ABI that scopes signals: from it on,
 // a job process cannot signal processes outside its sandbox, such as other
@@ -162,9 +144,9 @@ type Report struct {
 // because the Go runtime signals its own threads with them.
 const SignalScopeABI = 6
 
-// SignalsScoped reports whether job processes are kept from signalling
-// processes outside their sandbox.
-func (r Report) SignalsScoped() bool {
+// SignalsScoped reports whether job processes with report r are kept from
+// signalling processes outside their sandbox.
+func SignalsScoped(r Report) bool {
 	return r.LandlockABI >= SignalScopeABI
 }
 

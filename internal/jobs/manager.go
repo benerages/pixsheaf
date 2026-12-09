@@ -39,8 +39,8 @@ var (
 	ErrBusy           = errors.New("jobs: the queue is full")
 	ErrNotReady       = errors.New("jobs: the job is not done")
 	ErrNoResult       = errors.New("jobs: the job has no result")
-	ErrUnknownTask    = errors.New("jobs: unknown or expired task")
-	ErrInvalidResult  = errors.New("jobs: invalid result from worker")
+	ErrUnknownTask    = jobproto.ErrUnknownTask
+	ErrInvalidResult  = jobproto.ErrInvalidResult
 	ErrTooManyJobs    = errors.New("jobs: too many open jobs")
 	ErrShuttingDown   = errors.New("jobs: shutting down")
 	ErrClientJobs     = errors.New("jobs: too many open jobs for this client")
@@ -211,6 +211,12 @@ func New(dir string, lim Limits) (*Manager, error) {
 		wake:          make(chan struct{}),
 		filesFailed:   map[string]uint64{},
 	}, nil
+}
+
+// MaxResultBytes bounds the output of one task result: an image, or all
+// entries of an archive (ADR 0022).
+func (m *Manager) MaxResultBytes() int64 {
+	return max(m.lim.MaxOutputBytes, m.lim.MaxJobBytes)
 }
 
 // Limits returns the configured limits.
@@ -459,12 +465,7 @@ func (m *Manager) create() (string, *os.File, error) {
 }
 
 // Task is one file handed to a worker.
-type Task struct {
-	ID      string
-	Request jobproto.Request
-	// Input is open for reading; the caller closes it.
-	Input *os.File
-}
+type Task = jobproto.Task
 
 // Claim waits until a file is queued and a processing slot is free, and
 // leases it to the caller. It returns ctx.Err() when ctx ends first.

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/benerages/pixsheaf/internal/jobproto"
-	"github.com/benerages/pixsheaf/internal/jobs"
 )
 
 // Internal task endpoints (ADR 0007, pull model). A worker claims a task
@@ -27,11 +26,14 @@ const (
 	ClaimWait = 25 * time.Second
 )
 
-// TaskSource hands out and completes tasks (implemented by jobs.Manager).
+// TaskSource hands out and completes tasks (implemented by the API's job
+// manager). Complete returns jobproto.ErrUnknownTask or
+// jobproto.ErrInvalidResult for results it cannot accept.
 type TaskSource interface {
-	Claim(ctx context.Context) (jobs.Task, error)
+	Claim(ctx context.Context) (jobproto.Task, error)
 	Complete(taskID string, resp jobproto.Response, output io.Reader) error
-	Limits() jobs.Limits
+	// MaxResultBytes bounds the output that follows a result header.
+	MaxResultBytes() int64
 }
 
 func claimHandler(tasks TaskSource) http.Handler {
@@ -63,9 +65,7 @@ func claimHandler(tasks TaskSource) http.Handler {
 
 func resultHandler(tasks TaskSource) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lim := tasks.Limits()
-		// An archive's output is all of its entries (ADR 0022).
-		limit := int64(4+jobproto.MaxHeaderBytes) + max(lim.MaxOutputBytes, lim.MaxJobBytes)
+		limit := int64(4+jobproto.MaxHeaderBytes) + tasks.MaxResultBytes()
 		body := http.MaxBytesReader(w, r.Body, limit)
 		var resp jobproto.Response
 		if err := jobproto.ReadHeader(body, &resp); err != nil {
@@ -76,9 +76,9 @@ func resultHandler(tasks TaskSource) http.Handler {
 		switch {
 		case err == nil:
 			w.WriteHeader(http.StatusNoContent)
-		case errors.Is(err, jobs.ErrUnknownTask):
+		case errors.Is(err, jobproto.ErrUnknownTask):
 			http.Error(w, "unknown task", http.StatusNotFound)
-		case errors.Is(err, jobs.ErrInvalidResult):
+		case errors.Is(err, jobproto.ErrInvalidResult):
 			slog.Warn("invalid result from worker", "err", err)
 			http.Error(w, "invalid result", http.StatusUnprocessableEntity)
 		default:
