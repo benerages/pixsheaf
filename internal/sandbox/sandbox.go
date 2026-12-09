@@ -156,6 +156,18 @@ type Report struct {
 	CPULimit       uint64 `json:"cpuLimit"`
 }
 
+// SignalScopeABI is the first Landlock ABI that scopes signals: from it on,
+// a job process cannot signal processes outside its sandbox, such as other
+// jobs of the same worker. seccomp cannot block kill or tgkill instead,
+// because the Go runtime signals its own threads with them.
+const SignalScopeABI = 6
+
+// SignalsScoped reports whether job processes are kept from signalling
+// processes outside their sandbox.
+func (r Report) SignalsScoped() bool {
+	return r.LandlockABI >= SignalScopeABI
+}
+
 // Probe tests the restrictions in effect for the calling process. It is
 // safe to call without a sandbox; nothing it attempts has side effects that
 // outlive the call.
