@@ -148,6 +148,8 @@ RUN go build -trimpath \
 # --- Tests against the real libvips build -----------------------------------
 FROM build AS test
 ENV SVT_LOG=1
+# Tests check the error codes and formats against the API specification.
+COPY api/openapi.yaml api/openapi.yaml
 RUN go vet ./... \
  && go test -count=1 ./...
 
