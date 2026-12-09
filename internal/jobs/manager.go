@@ -760,21 +760,20 @@ func (m *Manager) TakeDownload(id string) (Download, error) {
 		}, nil
 	}
 
+	// One pass names the archive entries and takes the snapshots for the
+	// report; only files in the archive get an OutputName.
 	d := Download{JobID: j.id, Created: j.created, Files: make([]File, 0, len(j.files))}
 	names := uniqueNames{}
 	var blobs []*file
-	for _, f := range j.files {
+	j.eachImagePosition(func(f *file, index, total int) {
+		s := f.snapshotUnnamed()
 		if f.status == FileDone && f.output != "" {
-			d.Entries = append(d.Entries, ZipEntry{Path: f.outputName(names), Index: f.index, Size: f.outBytes, blob: f.output})
+			s.OutputName = f.outputNameAt(index, total, names)
+			d.Entries = append(d.Entries, ZipEntry{Path: s.OutputName, Index: f.index, Size: f.outBytes, blob: f.output})
 			blobs = append(blobs, f)
 		}
-	}
-	for _, f := range j.files {
-		d.Files = append(d.Files, f.snapshot())
-	}
-	for i, e := range d.Entries {
-		d.Files[e.Index].OutputName = d.Entries[i].Path
-	}
+		d.Files = append(d.Files, s)
+	})
 	j.downloading = true
 	// Detach the results so that deleting the job keeps them until Release.
 	for _, f := range blobs {
