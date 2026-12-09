@@ -7,7 +7,17 @@
 
 <p align="center"><strong>Convert, resize, and optimize images. Self-hosted.</strong></p>
 
-<p align="center"><a href="https://pic.chaschnutze.ch"><strong>Try the demo</strong></a></p>
+<p align="center">
+  <a href="https://pic.chaschnutze.ch">
+    <img src="https://img.shields.io/badge/Live%20Demo-pic.chaschnutze.ch-1d9e75?style=for-the-badge&labelColor=12302a" alt="Live Demo: pic.chaschnutze.ch" />
+  </a>
+  <a href="https://github.com/benerages/pixsheaf/pkgs/container/pixsheaf-api">
+    <img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fghcr-badge.elias.eu.org%2Fapi%2Fbenerages%2Fpixsheaf-api&query=%24.downloadCount&label=Docker%20Pulls&style=for-the-badge&color=5dcaa5&labelColor=12302a&logo=docker&logoColor=ffffff" alt="Docker Pulls" />
+  </a>
+  <a href="https://buymeacoffee.com/benerages">
+    <img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdc00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=141212" alt="Buy Me a Coffee" />
+  </a>
+</p>
 
 <p align="center">
   <a href="https://pic.chaschnutze.ch">
@@ -76,6 +86,14 @@ tests/e2e/single-image.sh && tests/e2e/batch.sh && tests/e2e/ui.sh
 ```
 
 Go runs in the pinned build image (`scripts/go.sh test ./...`), so no local toolchain is needed. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Support
+
+If Pixsheaf is useful to you, you can support its maintenance:
+
+<a href="https://buymeacoffee.com/benerages">
+  <img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdc00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=141212" alt="Buy Me a Coffee" />
+</a>
 
 ## Security
 
