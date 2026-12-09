@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path"
 	"slices"
@@ -106,11 +105,10 @@ const (
 
 // Manager holds all jobs. It is safe for concurrent use.
 type Manager struct {
-	// root confines every file operation to dir, so that no blob name can
-	// reach a file outside it.
-	root *os.Root
-	lim  Limits
-	now  func() time.Time
+	// blobs stores uploads and results and counts their bytes.
+	blobs *blobStore
+	lim   Limits
+	now   func() time.Time
 
 	mu    sync.Mutex
 	jobs  map[string]*job
@@ -123,12 +121,8 @@ type Manager struct {
 	// leases are the files held by workers; their number is bounded by
 	// MaxConcurrency.
 	leases map[string]*lease
-	// stored counts the bytes of all blobs; receiving the bytes written so
-	// far by uploads in progress.
-	stored    int64
-	receiving int64
-	wake      chan struct{}
-	closed    bool
+	wake   chan struct{}
+	closed bool
 	// Counters for the metrics endpoint (Stats).
 	filesDone   uint64
 	filesFailed map[string]uint64
@@ -187,20 +181,13 @@ type lease struct {
 // New returns a Manager that stores files in dir (a tmpfs directory that
 // only this process uses; it is created with mode 0700 and emptied).
 func New(dir string, lim Limits) (*Manager, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	root, err := os.OpenRoot(dir)
+	blobs, err := openBlobStore(dir, lim.MaxStoredBytes)
 	if err != nil {
-		return nil, err
-	}
-	if err := clearDir(root); err != nil {
-		_ = root.Close()
 		return nil, err
 	}
 	lim.DisabledFormats = slices.Clone(lim.DisabledFormats)
 	return &Manager{
-		root:          root,
+		blobs:         blobs,
 		lim:           lim,
 		now:           time.Now,
 		jobs:          map[string]*job{},
@@ -338,7 +325,7 @@ func (m *Manager) AddFile(id, uploadedName string, r io.Reader, size int64) (Fil
 		return File{}, ErrNotOpen
 	case m.queue.len() >= m.lim.MaxQueued,
 		m.clientBusy(j.client),
-		m.stored+m.receiving+max(min(size, m.maxUpload()), 1) > m.lim.MaxStoredBytes:
+		!m.blobs.fits(max(min(size, m.maxUpload()), 1)):
 		m.mu.Unlock()
 		return File{}, ErrBusy
 	}
@@ -346,13 +333,11 @@ func (m *Manager) AddFile(id, uploadedName string, r io.Reader, size int64) (Fil
 	m.clientUploads[j.client]++
 	m.mu.Unlock()
 
-	acct := &receiver{m: m}
-	path, n, format, err := m.store(r, acct)
+	blob, n, format, err := m.store(r)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	j.pending--
-	m.receiving -= acct.n
 	if m.clientUploads[j.client]--; m.clientUploads[j.client] <= 0 {
 		delete(m.clientUploads, j.client)
 	}
@@ -360,22 +345,21 @@ func (m *Manager) AddFile(id, uploadedName string, r io.Reader, size int64) (Fil
 		return File{}, err
 	}
 	if _, ok := m.jobs[id]; !ok || j.canceled {
-		_ = m.root.Remove(path)
+		m.blobs.remove(blob, n)
 		return File{}, ErrNotFound
 	}
 	if j.bytes+n > m.lim.MaxJobBytes {
-		_ = m.root.Remove(path)
+		m.blobs.remove(blob, n)
 		return File{}, ErrJobTooLarge
 	}
 	f := &file{
 		job: j, id: newID(), kind: KindImage, index: len(j.files), name: uploadedName,
-		status: FileQueued, input: path, inBytes: n, inFormat: format,
+		status: FileQueued, input: blob, inBytes: n, inFormat: format,
 	}
 	if format == FormatZip {
 		f.kind = KindArchive
 	}
 	j.bytes += n
-	m.stored += n
 	j.uploads++
 	j.files = append(j.files, f)
 	m.queue.push(f)
@@ -393,29 +377,8 @@ func (m *Manager) clientBusy(client string) bool {
 	return m.lim.MaxQueuedPerClient > 0 && m.queue.clientLen(client)+uploads >= m.lim.MaxQueuedPerClient
 }
 
-// receiver counts the bytes of one upload in Manager.receiving as they
-// are written, and fails with ErrBusy when the storage would overflow.
-type receiver struct {
-	m *Manager
-	w io.Writer
-	n int64
-}
-
-func (r *receiver) Write(p []byte) (int, error) {
-	m := r.m
-	m.mu.Lock()
-	if m.stored+m.receiving+int64(len(p)) > m.lim.MaxStoredBytes {
-		m.mu.Unlock()
-		return 0, ErrBusy
-	}
-	m.receiving += int64(len(p))
-	r.n += int64(len(p))
-	m.mu.Unlock()
-	return r.w.Write(p)
-}
-
-// store writes an upload to a new blob through acct and sniffs its format.
-func (m *Manager) store(r io.Reader, acct *receiver) (path string, n int64, format string, err error) {
+// store sniffs an upload's format and writes it to a new blob.
+func (m *Manager) store(r io.Reader) (blob string, n int64, format string, err error) {
 	head := make([]byte, SniffLen)
 	k, err := io.ReadFull(r, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
@@ -428,40 +391,20 @@ func (m *Manager) store(r io.Reader, acct *receiver) (path string, n int64, form
 	if m.FormatDisabled(format) {
 		return "", 0, "", ErrFormatDisabled
 	}
-	path, w, err := m.create()
-	if err != nil {
-		return "", 0, "", err
-	}
 	limit := m.lim.MaxUploadBytes
 	if format == FormatZip {
 		limit = m.lim.MaxArchiveBytes
 	}
-	acct.w = w
-	n, err = io.Copy(acct, io.MultiReader(bytesReader(head), io.LimitReader(r, limit-int64(k)+1)))
-	if cerr := w.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil && n > limit {
-		err = ErrTooLarge
-	}
+	blob, n, err = m.blobs.put(io.MultiReader(bytesReader(head), r), limit)
 	if err != nil {
-		_ = m.root.Remove(path)
 		return "", 0, "", err
 	}
-	return path, n, format, nil
+	return blob, n, format, nil
 }
 
 // maxUpload is the largest single upload: an image or an archive.
 func (m *Manager) maxUpload() int64 {
 	return max(m.lim.MaxUploadBytes, m.lim.MaxArchiveBytes)
-}
-
-// create opens a new blob with a random name, mode 0600, and returns its
-// name.
-func (m *Manager) create() (string, *os.File, error) {
-	name := newID()
-	f, err := m.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	return name, f, err
 }
 
 // Task is one file handed to a worker.
@@ -478,7 +421,7 @@ func (m *Manager) Claim(ctx context.Context) (Task, error) {
 		}
 		if m.queue.len() > 0 && len(m.leases) < m.lim.MaxConcurrency {
 			f := m.queue.pop()
-			in, err := m.root.Open(f.input)
+			in, err := m.blobs.open(f.input)
 			if err != nil {
 				m.failLocked(f, jobproto.CodeInternal, "the upload could not be read")
 				m.mu.Unlock()
@@ -554,40 +497,27 @@ func (m *Manager) Complete(taskID string, resp jobproto.Response, output io.Read
 	}
 	m.mu.Lock()
 	// The worker has finished reading the input; free its space before
-	// storing the result, and reserve the output bytes against MaxStoredBytes.
+	// reserving space for the result.
 	m.removeInput(f)
-	if m.stored+m.receiving+resp.OutputBytes > m.lim.MaxStoredBytes {
+	res, ok := m.blobs.reserve(resp.OutputBytes)
+	if !ok {
 		m.failLocked(f, jobproto.CodeTooLarge, "the server's storage is full; retry later")
 		m.mu.Unlock()
 		return nil
 	}
-	m.receiving += resp.OutputBytes
 	m.mu.Unlock()
 
-	path, w, err := m.create()
-	var n int64
-	if err == nil {
-		n, err = io.Copy(w, io.LimitReader(output, resp.OutputBytes))
-		if cerr := w.Close(); err == nil {
-			err = cerr
-		}
-		if err == nil && n != resp.OutputBytes {
-			err = fmt.Errorf("%w: %d of %d output bytes", ErrInvalidResult, n, resp.OutputBytes)
-		}
-	}
+	blob, err := res.put(output, resp.OutputBytes)
+	res.release()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.receiving -= resp.OutputBytes
 	if err != nil {
-		if path != "" {
-			_ = m.root.Remove(path)
-		}
 		m.failLocked(f, jobproto.CodeInternal, "the result could not be stored")
 		return err
 	}
 	if f.status != FileProcessing || m.jobs[f.job.id] != f.job {
 		// Canceled, deleted, or timed out in the meantime.
-		_ = m.root.Remove(path)
+		m.blobs.remove(blob, resp.OutputBytes)
 		return nil
 	}
 	if resp.Image != nil && resp.Image.Width > 0 && resp.Image.Height > 0 {
@@ -595,8 +525,7 @@ func (m *Manager) Complete(taskID string, resp jobproto.Response, output io.Read
 	}
 	f.status = FileDone
 	m.filesDone++
-	f.output, f.out, f.outBytes = path, resp.Output, n
-	m.stored += n
+	f.output, f.out, f.outBytes = blob, resp.Output, resp.OutputBytes
 	m.signal()
 	return nil
 }
@@ -633,19 +562,13 @@ func (m *Manager) failLocked(f *file, code, msg string) {
 }
 
 func (m *Manager) removeInput(f *file) {
-	if f.input != "" {
-		_ = m.root.Remove(f.input)
-		f.input = ""
-		m.stored -= f.inBytes
-	}
+	m.blobs.remove(f.input, f.inBytes)
+	f.input = ""
 }
 
 func (m *Manager) removeOutput(f *file) {
-	if f.output != "" {
-		_ = m.root.Remove(f.output)
-		f.output = ""
-		m.stored -= f.outBytes
-	}
+	m.blobs.remove(f.output, f.outBytes)
+	f.output = ""
 }
 
 // Download is the result of a done job: a *FileDownload for a job
@@ -727,7 +650,7 @@ func (m *Manager) TakeFile(jobID, fileID string) (*FileDownload, error) {
 // deleting the job keeps it until the download is released; it stays
 // counted in the stored bytes until then. m.mu must be held.
 func (m *Manager) takeOutput(f *file) (*FileDownload, error) {
-	out, err := m.root.Open(f.output)
+	out, err := m.blobs.open(f.output)
 	if err != nil {
 		return nil, err
 	}
@@ -741,17 +664,14 @@ func (m *Manager) takeOutput(f *file) (*FileDownload, error) {
 
 // releaseBlobs deletes detached results and stops counting their bytes.
 func (m *Manager) releaseBlobs(entries ...ZipEntry) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	for _, e := range entries {
-		_ = m.root.Remove(e.blob)
-		m.stored -= e.Size
+		m.blobs.remove(e.blob, e.Size)
 	}
 }
 
 // OpenEntry opens a result of an archive download for reading.
 func (m *Manager) OpenEntry(e ZipEntry) (*os.File, error) {
-	return m.root.Open(e.blob)
+	return m.blobs.open(e.blob)
 }
 
 // TakeDownload hands out the result of a done job once. The job is
@@ -952,20 +872,7 @@ func (m *Manager) Close() error {
 		m.deleteLocked(j)
 	}
 	m.signal()
-	return clearDir(m.root)
-}
-
-func clearDir(root *os.Root) error {
-	entries, err := fs.ReadDir(root.FS(), ".")
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if err := root.Remove(e.Name()); err != nil {
-			return err
-		}
-	}
-	return nil
+	return m.blobs.clear()
 }
 
 // FormatDisabled reports whether the operator disabled input format.

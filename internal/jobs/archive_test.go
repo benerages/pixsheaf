@@ -82,8 +82,8 @@ func TestArchiveUpload(t *testing.T) {
 		t.Errorf("download entries %+v", d.Entries)
 	}
 	d.Release()
-	if n := countFiles(t, dir); n != 0 || m.stored != 0 {
-		t.Errorf("%d blobs, %d bytes stored after release", n, m.stored)
+	if n, stored := countFiles(t, dir), m.Stats().StoredBytes; n != 0 || stored != 0 {
+		t.Errorf("%d blobs, %d bytes stored after release", n, stored)
 	}
 }
 
@@ -178,7 +178,7 @@ func TestArchiveSkipsCountInMetricsAndReChecksJobBytes(t *testing.T) {
 		t.Errorf("FilesFailed[too_large] = %d, want 1", m.Stats().FilesFailed["too_large"])
 	}
 	_ = m.Delete(j.ID)
-	if countFiles(t, dir) != 0 || m.stored != 0 || m.receiving != 0 {
-		t.Errorf("leftover state: files=%d stored=%d receiving=%d", countFiles(t, dir), m.stored, m.receiving)
+	if stored, pending := m.blobs.usage(); countFiles(t, dir) != 0 || stored != 0 || pending != 0 {
+		t.Errorf("leftover state: files=%d stored=%d pending=%d", countFiles(t, dir), stored, pending)
 	}
 }

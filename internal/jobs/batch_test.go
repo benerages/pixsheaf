@@ -149,8 +149,8 @@ func TestBatchDownload(t *testing.T) {
 		t.Errorf("second download: %v", err)
 	}
 	d.Release()
-	if n := countFiles(t, dir); n != 0 || m.stored != 0 {
-		t.Errorf("%d blobs, %d bytes stored after release", n, m.stored)
+	if n, stored := countFiles(t, dir), m.Stats().StoredBytes; n != 0 || stored != 0 {
+		t.Errorf("%d blobs, %d bytes stored after release", n, stored)
 	}
 }
 

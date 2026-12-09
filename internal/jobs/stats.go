@@ -23,11 +23,12 @@ func (m *Manager) Stats() Stats {
 	for code, n := range m.filesFailed {
 		failed[code] = n
 	}
+	stored, _ := m.blobs.usage()
 	return Stats{
 		Jobs:        len(m.jobs),
 		QueuedFiles: m.queue.len(),
 		InFlight:    len(m.leases),
-		StoredBytes: m.stored,
+		StoredBytes: stored,
 		FilesDone:   m.filesDone,
 		FilesFailed: failed,
 	}

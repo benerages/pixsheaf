@@ -237,8 +237,8 @@ func TestStorageLimit(t *testing.T) {
 	}
 	_ = m.Delete(a.ID)
 	_ = m.Delete(b.ID)
-	if m.stored != 0 || m.receiving != 0 {
-		t.Errorf("stored %d, receiving %d after deleting everything", m.stored, m.receiving)
+	if stored, pending := m.blobs.usage(); stored != 0 || pending != 0 {
+		t.Errorf("stored %d, pending %d after deleting everything", stored, pending)
 	}
 }
 
@@ -450,8 +450,8 @@ func TestCompleteEnforcesStorageLimit(t *testing.T) {
 	if got.Files[0].Status != FileFailed || got.Files[0].ErrorCode != "too_large" {
 		t.Errorf("file = %+v, want failed too_large", got.Files[0])
 	}
-	if m.stored != 0 || m.receiving != 0 || countFiles(t, dir) != 0 {
-		t.Errorf("stored=%d receiving=%d files=%d", m.stored, m.receiving, countFiles(t, dir))
+	if stored, pending := m.blobs.usage(); stored != 0 || pending != 0 || countFiles(t, dir) != 0 {
+		t.Errorf("stored=%d pending=%d files=%d", stored, pending, countFiles(t, dir))
 	}
 }
 

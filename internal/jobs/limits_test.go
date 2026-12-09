@@ -66,8 +66,8 @@ func TestSlowUploadsDoNotBlockOthers(t *testing.T) {
 	wg.Wait()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.receiving != 0 || len(m.clientUploads) != 0 {
-		t.Errorf("receiving %d, client uploads %v after all uploads ended", m.receiving, m.clientUploads)
+	if _, pending := m.blobs.usage(); pending != 0 || len(m.clientUploads) != 0 {
+		t.Errorf("pending %d, client uploads %v after all uploads ended", pending, m.clientUploads)
 	}
 }
 
@@ -170,7 +170,7 @@ func TestFullBatchRunsThrough(t *testing.T) {
 		t.Fatalf("download has %d entries, want 50", len(d.Entries))
 	}
 	d.Release()
-	if n := countFiles(t, dir); n != 0 || m.stored != 0 {
-		t.Errorf("%d blobs, %d bytes stored after release", n, m.stored)
+	if n, stored := countFiles(t, dir), m.Stats().StoredBytes; n != 0 || stored != 0 {
+		t.Errorf("%d blobs, %d bytes stored after release", n, stored)
 	}
 }
