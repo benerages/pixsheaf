@@ -198,7 +198,7 @@ func (m *Manager) storeEntries(listing []jobproto.ArchiveEntry, output io.Reader
 		switch ef.format = Sniff(head.Bytes()); {
 		case ef.format == "":
 			ef.code, ef.msg = jobproto.CodeUnsupportedFormat, "the file is not an allowed image format"
-		case m.formatDisabled(ef.format):
+		case m.FormatDisabled(ef.format):
 			ef.code, ef.msg = jobproto.CodeFormatDisabled, "this image format is disabled on this server"
 		case ef.format == FormatZip:
 			ef.code, ef.msg = "archive_entry_unsupported", skipMessage("archive_entry_unsupported")

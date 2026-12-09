@@ -352,6 +352,13 @@ func TestDisabledFormats(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
+	// Neither the caller's list nor the one Limits returns reaches the
+	// manager's own copy.
+	lim.DisabledFormats[0] = "png"
+	m.Limits().DisabledFormats[0] = "png"
+	if !m.FormatDisabled("heif") || m.FormatDisabled("png") {
+		t.Fatal("the disabled formats changed through a shared slice")
+	}
 	j, _, _ := m.Create([]byte(`{}`), 2, Naming{}, "client")
 	if _, err := m.AddFile(j.ID, "a.heic", strings.NewReader("\x00\x00\x00\x18ftypheic"), -1); !errors.Is(err, ErrFormatDisabled) {
 		t.Errorf("heic: err = %v", err)

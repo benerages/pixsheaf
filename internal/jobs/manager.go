@@ -196,6 +196,7 @@ func New(dir string, lim Limits) (*Manager, error) {
 		_ = root.Close()
 		return nil, err
 	}
+	lim.DisabledFormats = slices.Clone(lim.DisabledFormats)
 	return &Manager{
 		root:          root,
 		lim:           lim,
@@ -211,7 +212,11 @@ func New(dir string, lim Limits) (*Manager, error) {
 }
 
 // Limits returns the configured limits.
-func (m *Manager) Limits() Limits { return m.lim }
+func (m *Manager) Limits() Limits {
+	lim := m.lim
+	lim.DisabledFormats = slices.Clone(lim.DisabledFormats)
+	return lim
+}
 
 // signal wakes all waiting Claim calls. m.mu must be held.
 func (m *Manager) signal() {
@@ -413,7 +418,7 @@ func (m *Manager) store(r io.Reader, acct *receiver) (path string, n int64, form
 	if format = Sniff(head); format == "" {
 		return "", 0, "", ErrUnsupported
 	}
-	if m.formatDisabled(format) {
+	if m.FormatDisabled(format) {
 		return "", 0, "", ErrFormatDisabled
 	}
 	path, w, err := m.create()
@@ -483,7 +488,7 @@ func (m *Manager) Claim(ctx context.Context) (Task, error) {
 				MaxPixels:       m.lim.MaxInputPixels,
 				MaxOutputPixels: m.lim.MaxOutputPixels,
 				MaxFrames:       m.lim.MaxFrames,
-				DisabledFormats: m.lim.DisabledFormats,
+				DisabledFormats: slices.Clone(m.lim.DisabledFormats),
 				Pipeline:        f.job.pipeline,
 			}
 			if f.kind == KindArchive {
@@ -937,12 +942,7 @@ func clearDir(root *os.Root) error {
 	return nil
 }
 
-// formatDisabled reports whether the operator disabled format.
-func (m *Manager) formatDisabled(format string) bool {
-	for _, f := range m.lim.DisabledFormats {
-		if f == format {
-			return true
-		}
-	}
-	return false
+// FormatDisabled reports whether the operator disabled input format.
+func (m *Manager) FormatDisabled(format string) bool {
+	return slices.Contains(m.lim.DisabledFormats, format)
 }

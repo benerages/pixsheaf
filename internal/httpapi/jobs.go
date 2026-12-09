@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -103,7 +102,7 @@ func (a *jobAPI) capabilities(w http.ResponseWriter, _ *http.Request) {
 	lim := a.m.Limits()
 	inputs := make([]api.InputFormat, 0, 10)
 	for _, f := range []api.InputFormat{"jpeg", "png", "webp", "gif", "tiff", "bmp", "avif", "heif", "jxl", "zip"} {
-		if !slices.Contains(lim.DisabledFormats, string(f)) {
+		if !a.m.FormatDisabled(string(f)) {
 			inputs = append(inputs, f)
 		}
 	}
