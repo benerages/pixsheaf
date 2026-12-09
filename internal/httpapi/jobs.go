@@ -331,6 +331,11 @@ func (a *jobAPI) uploadFile(w http.ResponseWriter, r *http.Request, id string) {
 		writeProblem(w, http.StatusInternalServerError, codeInternal, "")
 		return
 	}
+	// The server's WriteTimeout runs from the end of the request headers, so
+	// a long upload would leave no time for this reply: the client would see
+	// a failure for a file that is stored and gets processed. Give the reply
+	// its own deadline.
+	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
 	w.Header().Set("Location", "/api/v1/jobs/"+id+"/files/"+f.ID)
 	writeJSON(w, http.StatusCreated, toAPIFile(f))
 }
@@ -490,11 +495,11 @@ func (a *jobAPI) sendArchive(w http.ResponseWriter, d jobs.Download) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.WriteHeader(http.StatusOK)
-	rc := http.NewResponseController(w)
 
-	zw := zip.NewWriter(w)
+	// The deadline moves while bytes flow, as for single downloads, so a
+	// large entry over a slow link is not cut off while a stall still is.
+	zw := zip.NewWriter(&deadlineWriter{w: w, rc: http.NewResponseController(w), d: writeTimeout})
 	for _, e := range d.Entries {
-		_ = rc.SetWriteDeadline(time.Now().Add(2 * time.Minute))
 		if err := a.addEntry(zw, e, d.Created); err != nil {
 			a.logger.Warn("archive download interrupted", "err", err)
 			return
