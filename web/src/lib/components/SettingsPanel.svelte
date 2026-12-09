@@ -242,6 +242,9 @@
           ) {
             s.compression = "auto";
           }
+          if (!losslessFormats.has(s.format)) {
+            s.lossless = false;
+          }
         }}
       >
         {#each outputFormats as f (f)}

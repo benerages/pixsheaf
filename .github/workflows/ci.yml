@@ -113,6 +113,8 @@ jobs:
         run: pnpm lint
       - name: Type check
         run: pnpm check
+      - name: Unit tests
+        run: pnpm test
       - name: Build
         run: pnpm build
       - name: No inline scripts or styles in the build (strict CSP)
