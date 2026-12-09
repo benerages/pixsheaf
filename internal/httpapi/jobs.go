@@ -207,8 +207,8 @@ func (a *jobAPI) createJob(w http.ResponseWriter, r *http.Request) {
 // checkPipeline validates a pipeline with the operator limits. Pointers
 // are relative to the request body.
 func (a *jobAPI) checkPipeline(raw json.RawMessage) []api.ValidationError {
-	lim := pipeline.Limits{MaxWatermarkBytes: a.opts.MaxWatermarkBytes}
-	p, err := pipeline.Parse(raw, lim)
+	lim := pipeline.Limits{MaxWatermarkBytes: a.opts.MaxWatermarkBytes, NoImageWatermarks: a.opts.MaxWatermarkBytes == 0}
+	_, err := pipeline.Parse(raw, lim)
 	var perr *pipeline.Error
 	if errors.As(err, &perr) {
 		out := make([]api.ValidationError, 0, len(perr.Problems))
@@ -219,18 +219,6 @@ func (a *jobAPI) checkPipeline(raw json.RawMessage) []api.ValidationError {
 	}
 	if err != nil {
 		return []api.ValidationError{{Pointer: "/pipeline", Message: "is invalid"}}
-	}
-	if a.opts.MaxWatermarkBytes == 0 {
-		var out []api.ValidationError
-		for i, s := range p.Steps {
-			if s.Watermark != nil && s.Watermark.Image != "" {
-				out = append(out, api.ValidationError{
-					Pointer: fmt.Sprintf("/pipeline/steps/%d/params/image", i),
-					Message: "image watermarks are disabled on this server",
-				})
-			}
-		}
-		return out
 	}
 	return nil
 }

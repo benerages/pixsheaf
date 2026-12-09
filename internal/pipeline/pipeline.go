@@ -153,11 +153,14 @@ type rawStep struct {
 	Params json.RawMessage `json:"params"`
 }
 
-// Limits are the operator limits (GET /capabilities). Zero means the hard
-// limit applies.
+// Limits are the operator limits (GET /capabilities). A zero size means
+// the hard limit applies.
 type Limits struct {
 	MaxSteps          int
 	MaxWatermarkBytes int
+	// NoImageWatermarks rejects watermark steps with an image; the
+	// operator disabled them (PIXSHEAF_MAX_WATERMARK_KB=0).
+	NoImageWatermarks bool
 }
 
 // Error lists every problem found, each with a JSON Pointer.
@@ -480,7 +483,9 @@ func validateWatermark(raw json.RawMessage, w *Watermark, ptr string, lim Limits
 	} else if hasText && strings.IndexFunc(w.Text, unicode.IsControl) >= 0 {
 		e.add(ptr+"/text", "must not contain control characters (one line of plain text)")
 	}
-	if hasImage {
+	if hasImage && lim.NoImageWatermarks {
+		e.add(ptr+"/image", "image watermarks are disabled on this server")
+	} else if hasImage {
 		maxB64 := MaxWatermarkB64
 		if lim.MaxWatermarkBytes > 0 && base64Len(lim.MaxWatermarkBytes) < maxB64 {
 			maxB64 = base64Len(lim.MaxWatermarkBytes)
