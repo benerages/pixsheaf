@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -293,11 +294,19 @@ func TestRateLimiterCapsBuckets(t *testing.T) {
 	l.maxBuckets = 16
 	now := time.Unix(1000, 0)
 	l.now = func() time.Time { return now }
+	key := func(i int) string { return "client-" + strconv.Itoa(i) }
 	for i := range 100 {
 		now = now.Add(time.Millisecond)
-		l.allow("client-" + string(rune('a'+i%26)) + string(rune('0'+i/26)))
+		l.allow(key(i))
 		if len(l.buckets) > l.maxBuckets {
 			t.Fatalf("buckets grew to %d > %d", len(l.buckets), l.maxBuckets)
 		}
+	}
+	// Eviction drops the least recently seen clients, not the active ones.
+	if _, ok := l.buckets[key(99)]; !ok {
+		t.Error("the newest client was evicted")
+	}
+	if _, ok := l.buckets[key(0)]; ok {
+		t.Error("an old client survived eviction")
 	}
 }

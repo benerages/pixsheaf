@@ -17,6 +17,8 @@ import (
 	"io"
 	"strings"
 	"unicode"
+
+	"github.com/benerages/pixsheaf/internal/format"
 )
 
 // Version is the pipeline format version this package implements.
@@ -153,11 +155,14 @@ type rawStep struct {
 	Params json.RawMessage `json:"params"`
 }
 
-// Limits are the operator limits (GET /capabilities). Zero means the hard
-// limit applies.
+// Limits are the operator limits (GET /capabilities). A zero size means
+// the hard limit applies.
 type Limits struct {
 	MaxSteps          int
 	MaxWatermarkBytes int
+	// NoImageWatermarks rejects watermark steps with an image; the
+	// operator disabled them (PIXSHEAF_MAX_WATERMARK_KB=0).
+	NoImageWatermarks bool
 }
 
 // Error lists every problem found, each with a JSON Pointer.
@@ -184,9 +189,7 @@ func (e *Error) add(pointer, format string, args ...any) {
 }
 
 var (
-	outputFormats = set("jpeg", "png", "webp", "gif", "tiff", "bmp", "avif", "jxl", "pdf")
-	inputFormats  = set("jpeg", "png", "webp", "gif", "tiff", "bmp", "avif", "heif", "jxl")
-	gravities     = set("center", "north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest", "attention", "entropy")
+	gravities = set("center", "north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest", "attention", "entropy")
 )
 
 func set(values ...string) map[string]bool {
@@ -362,7 +365,7 @@ func validateCondition(c Condition, ptr string, e *Error) {
 		}
 		seen := map[string]bool{}
 		for i, f := range c.SourceFormat {
-			if !inputFormats[f] {
+			if !format.IsImageInput(f) {
 				e.add(fmt.Sprintf("%s/sourceFormat/%d", ptr, i), "unknown input format %q", f)
 			}
 			if seen[f] {
@@ -480,7 +483,9 @@ func validateWatermark(raw json.RawMessage, w *Watermark, ptr string, lim Limits
 	} else if hasText && strings.IndexFunc(w.Text, unicode.IsControl) >= 0 {
 		e.add(ptr+"/text", "must not contain control characters (one line of plain text)")
 	}
-	if hasImage {
+	if hasImage && lim.NoImageWatermarks {
+		e.add(ptr+"/image", "image watermarks are disabled on this server")
+	} else if hasImage {
 		maxB64 := MaxWatermarkB64
 		if lim.MaxWatermarkBytes > 0 && base64Len(lim.MaxWatermarkBytes) < maxB64 {
 			maxB64 = base64Len(lim.MaxWatermarkBytes)
@@ -532,7 +537,7 @@ func isHexColor(s string) bool {
 
 func validateConvert(raw json.RawMessage, c Convert, ptr string, e *Error) {
 	present := jsonKeys(raw)
-	if !outputFormats[c.Format] {
+	if !format.IsOutput(c.Format) {
 		e.add(ptr+"/format", "unknown output format %q", c.Format)
 	}
 	if present["quality"] {

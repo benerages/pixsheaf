@@ -7,9 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -127,9 +129,6 @@ func newRateLimiter(perMinute int) *rateLimiter {
 // allow takes a token for key. If none is left, it returns the seconds
 // until the next one.
 func (l *rateLimiter) allow(key string) (bool, int) {
-	if l == nil {
-		return true, 0
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -139,10 +138,10 @@ func (l *rateLimiter) allow(key string) (bool, int) {
 	}
 	b, ok := l.buckets[key]
 	if !ok {
-		if l.maxBuckets > 0 && len(l.buckets) >= l.maxBuckets {
+		if len(l.buckets) >= l.maxBuckets {
 			l.prune(now)
 			if len(l.buckets) >= l.maxBuckets {
-				l.evictOldest(now)
+				l.evictOldest()
 			}
 		}
 		b = &bucket{tokens: l.perMinute, last: now}
@@ -167,32 +166,16 @@ func (l *rateLimiter) prune(now time.Time) {
 	}
 }
 
-// evictOldest drops the older half of buckets (by last-seen time) in one
-// pass so memory stays bounded under high IP churn.
-func (l *rateLimiter) evictOldest(now time.Time) {
-	if len(l.buckets) == 0 {
-		return
-	}
-	var sumAge float64
-	var oldestKey string
-	var oldestTime time.Time
-	first := true
-	for k, b := range l.buckets {
-		sumAge += now.Sub(b.last).Seconds()
-		if first || b.last.Before(oldestTime) {
-			oldestKey, oldestTime, first = k, b.last, false
-		}
-	}
-	cutoff := now.Add(-time.Duration(sumAge / float64(len(l.buckets)) * float64(time.Second)))
-	removed := 0
-	for k, b := range l.buckets {
-		if !b.last.After(cutoff) {
-			delete(l.buckets, k)
-			removed++
-		}
-	}
-	if removed == 0 && oldestKey != "" {
-		delete(l.buckets, oldestKey)
+// evictOldest drops the older half of the buckets (by last-seen time), so
+// memory stays bounded under high IP churn. It runs only when the map is
+// full of recently active clients, which prune could not drop.
+func (l *rateLimiter) evictOldest() {
+	keys := slices.Collect(maps.Keys(l.buckets))
+	slices.SortFunc(keys, func(a, b string) int {
+		return l.buckets[a].last.Compare(l.buckets[b].last)
+	})
+	for _, k := range keys[:(len(keys)+1)/2] {
+		delete(l.buckets, k)
 	}
 }
 
@@ -206,12 +189,14 @@ func limitClients(ids clientIdentifier, limiter *rateLimiter, logger *slog.Logge
 		}
 		key := ids.key(r)
 		r = r.WithContext(context.WithValue(r.Context(), clientKeyType{}, key))
-		if ok, wait := limiter.allow(key); limiter != nil && !ok {
-			w.Header().Set("Retry-After", strconv.Itoa(max(wait, 1)))
-			writeProblem(w, http.StatusTooManyRequests, codeRateLimited, "too many requests; retry later")
-			stats.count(http.StatusTooManyRequests, codeRateLimited)
-			logRequest(logger, r, http.StatusTooManyRequests, codeRateLimited, 0)
-			return
+		if limiter != nil {
+			if ok, wait := limiter.allow(key); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(max(wait, 1)))
+				writeProblem(w, http.StatusTooManyRequests, codeRateLimited, "too many requests; retry later")
+				stats.count(http.StatusTooManyRequests, codeRateLimited)
+				logRequest(logger, r, http.StatusTooManyRequests, codeRateLimited, 0)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

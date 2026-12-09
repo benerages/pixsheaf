@@ -44,7 +44,7 @@ func TestClaimAndReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 
@@ -62,10 +62,12 @@ func TestClaimAndReport(t *testing.T) {
 	if err := Report(t.Context(), c, task.ID, resp, []byte("result")); err == nil {
 		t.Error("second report accepted")
 	}
-	d, err := m.TakeDownload(j.ID)
+	dl, err := m.TakeDownload(j.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	d := dl.(*jobs.FileDownload)
+	defer d.Release()
 	body, _ := io.ReadAll(d.File)
 	_ = d.File.Close()
 	if string(body) != "result" {
@@ -76,7 +78,7 @@ func TestClaimAndReport(t *testing.T) {
 func TestClaimRefusesLargeInput(t *testing.T) {
 	m, c := serveTasks(t)
 	j, _, _ := m.Create([]byte(`{}`), 1, jobs.Naming{}, "client")
-	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Claim(t.Context(), c, 10); err == nil {

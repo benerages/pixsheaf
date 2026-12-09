@@ -3,11 +3,12 @@ package jobs
 import (
 	"bytes"
 	"encoding/binary"
+
+	"github.com/benerages/pixsheaf/internal/format"
 )
 
-// FormatZip marks a ZIP archive, which is unpacked in the worker sandbox
-// (ADR 0022).
-const FormatZip = "zip"
+// FormatZip marks a ZIP archive (format.Zip).
+const FormatZip = format.Zip
 
 // SniffLen is the number of leading bytes Sniff needs. 64 bytes cover the
 // ftyp box and compatible brands of ISO base media files (AVIF, HEIF).

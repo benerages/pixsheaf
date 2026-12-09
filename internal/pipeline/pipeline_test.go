@@ -101,6 +101,15 @@ func TestParseOperatorLimits(t *testing.T) {
 	if _, err := Parse([]byte(img), Limits{MaxWatermarkBytes: 6}); err != nil {
 		t.Errorf("6-byte watermark with MaxWatermarkBytes 6 rejected: %v", err)
 	}
+	var perr *Error
+	_, err := Parse([]byte(img), Limits{NoImageWatermarks: true})
+	if !errors.As(err, &perr) || len(perr.Problems) != 1 || perr.Problems[0].Pointer != "/steps/0/params/image" {
+		t.Errorf("image watermark with NoImageWatermarks: %v", err)
+	}
+	text := `{"version":1,"steps":[{"op":"watermark","params":{"text":"(c) me"}}]}`
+	if _, err := Parse([]byte(text), Limits{NoImageWatermarks: true}); err != nil {
+		t.Errorf("text watermark with NoImageWatermarks rejected: %v", err)
+	}
 }
 
 func TestErrorPointers(t *testing.T) {

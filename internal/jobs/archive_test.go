@@ -34,7 +34,7 @@ func claimTask(t *testing.T, m *Manager) Task {
 func TestArchiveUpload(t *testing.T) {
 	m, dir := archiveManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 1, Naming{Pattern: "{index}-{name}", KeepFolders: true}, "c")
-	f, err := m.AddFile(j.ID, "photos.zip", bytes.NewReader(zipHeader))
+	f, err := m.AddFile(j.ID, "photos.zip", bytes.NewReader(zipHeader), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,18 +75,15 @@ func TestArchiveUpload(t *testing.T) {
 
 	finish(t, m, "webp", 1, 1)
 	finish(t, m, "webp", 1, 1)
-	d, err := m.TakeDownload(j.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := takeArchive(t, m, j.ID)
 	// A job with one expected upload that was an archive downloads a ZIP;
 	// {index} counts images only.
-	if !d.IsArchive() || len(d.Entries) != 2 || d.Entries[0].Path != "a/1-one.webp" || d.Entries[1].Path != "b/4-two.webp" {
+	if len(d.Entries) != 2 || d.Entries[0].Path != "a/1-one.webp" || d.Entries[1].Path != "b/4-two.webp" {
 		t.Errorf("download entries %+v", d.Entries)
 	}
 	d.Release()
-	if n := countFiles(t, dir); n != 0 || m.stored != 0 {
-		t.Errorf("%d blobs, %d bytes stored after release", n, m.stored)
+	if n, stored := countFiles(t, dir), m.Stats().StoredBytes; n != 0 || stored != 0 {
+		t.Errorf("%d blobs, %d bytes stored after release", n, stored)
 	}
 }
 
@@ -103,7 +100,7 @@ func TestArchiveRejectedResults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.AddFile(j.ID, "x.zip", bytes.NewReader(zipHeader)); err != nil {
+		if _, err := m.AddFile(j.ID, "x.zip", bytes.NewReader(zipHeader), -1); err != nil {
 			t.Fatal(err)
 		}
 		task := claimTask(t, m)
@@ -121,7 +118,7 @@ func TestArchiveRejectedResults(t *testing.T) {
 func TestArchiveWorkerError(t *testing.T) {
 	m, _ := archiveManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "c")
-	if _, err := m.AddFile(j.ID, "x.zip", bytes.NewReader(zipHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "x.zip", bytes.NewReader(zipHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	task := claimTask(t, m)
@@ -139,12 +136,12 @@ func TestArchiveSizeLimit(t *testing.T) {
 	m, _ := archiveManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "c")
 	big := append(bytes.Clone(zipHeader), make([]byte, 2000)...)
-	if _, err := m.AddFile(j.ID, "x.zip", bytes.NewReader(big)); err == nil {
+	if _, err := m.AddFile(j.ID, "x.zip", bytes.NewReader(big), -1); err == nil {
 		t.Error("archive above MaxArchiveBytes accepted")
 	}
 	// An image above MaxUploadBytes but below MaxArchiveBytes is still too large.
 	img := append(bytes.Clone(pngHeader), make([]byte, 1500)...)
-	if _, err := m.AddFile(j.ID, "x.png", bytes.NewReader(img)); err == nil {
+	if _, err := m.AddFile(j.ID, "x.png", bytes.NewReader(img), -1); err == nil {
 		t.Error("image above MaxUploadBytes accepted")
 	}
 }
@@ -153,13 +150,13 @@ func TestArchiveSkipsCountInMetricsAndReChecksJobBytes(t *testing.T) {
 	m, dir := archiveManager(t)
 	m.lim.MaxJobBytes = 100 // fits archive header (40B) + one PNG (29B), not 4 PNGs
 	j, _, _ := m.Create([]byte(`{}`), 2, Naming{}, "c")
-	if _, err := m.AddFile(j.ID, "a.zip", bytes.NewReader(zipHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "a.zip", bytes.NewReader(zipHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	task := claimTask(t, m)
 	// Another image arrives in the same job while the archive is being unpacked,
 	// consuming 29 bytes of MaxJobBytes (remaining: 71 bytes -> 2 PNGs fit, 3rd does not).
-	if _, err := m.AddFile(j.ID, "extra.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(j.ID, "extra.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	png := string(pngHeader)
@@ -181,7 +178,7 @@ func TestArchiveSkipsCountInMetricsAndReChecksJobBytes(t *testing.T) {
 		t.Errorf("FilesFailed[too_large] = %d, want 1", m.Stats().FilesFailed["too_large"])
 	}
 	_ = m.Delete(j.ID)
-	if countFiles(t, dir) != 0 || m.stored != 0 || m.receiving != 0 {
-		t.Errorf("leftover state: files=%d stored=%d receiving=%d", countFiles(t, dir), m.stored, m.receiving)
+	if stored, pending := m.blobs.usage(); countFiles(t, dir) != 0 || stored != 0 || pending != 0 {
+		t.Errorf("leftover state: files=%d stored=%d pending=%d", countFiles(t, dir), stored, pending)
 	}
 }

@@ -11,8 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-
-	"github.com/benerages/pixsheaf/internal/sandbox"
+	"os"
 )
 
 // MaxHeaderBytes bounds a header in either direction. A request carries
@@ -67,32 +66,87 @@ type Request struct {
 
 // Response is sent by the job process.
 type Response struct {
-	Error   *Error          `json:"error,omitempty"`
-	Image   *ImageInfo      `json:"image,omitempty"`
-	Output  *ImageInfo      `json:"output,omitempty"`
-	Sandbox *sandbox.Report `json:"sandbox,omitempty"`
+	Error   *Error         `json:"error,omitempty"`
+	Image   *ImageInfo     `json:"image,omitempty"`
+	Output  *ImageInfo     `json:"output,omitempty"`
+	Sandbox *SandboxReport `json:"sandbox,omitempty"`
 	// Entries lists the files of an archive (OpUnzip).
 	Entries []ArchiveEntry `json:"entries,omitempty"`
 	// OutputBytes is the exact number of output bytes after the header.
 	OutputBytes int64 `json:"outputBytes"`
 }
 
-// Error codes match the API's FileError codes (api/openapi.yaml).
-const (
-	CodeUnsupportedFormat = "unsupported_format"
-	CodeFormatDisabled    = "format_disabled"
-	CodeTooManyPixels     = "too_many_pixels"
-	CodeTooManyFrames     = "too_many_frames"
-	CodeDecodeFailed      = "decode_failed"
-	CodeEncodeFailed      = "encode_failed"
-	CodeMemoryLimit       = "memory_limit_exceeded"
-	CodeStepNotApplicable = "step_not_applicable"
-	CodeTargetUnreachable = "target_size_unreachable"
-	CodeTimeout           = "timeout"
-	CodeTooManyFiles      = "too_many_files"
-	CodeArchiveInvalid    = "archive_invalid"
-	CodeInternal          = "internal"
+// SandboxReport describes the restrictions observed inside a job process
+// (filled by sandbox.Probe, checked by the worker at startup).
+type SandboxReport struct {
+	// LandlockABI is the Landlock ABI version the kernel supports; 0 means
+	// Landlock is unavailable.
+	LandlockABI int `json:"landlockAbi"`
+	// SocketDenied: creating a socket fails with EPERM (seccomp).
+	SocketDenied bool `json:"socketDenied"`
+	// ExecDenied: execve fails with EPERM (seccomp).
+	ExecDenied bool `json:"execDenied"`
+	// PidfdDenied: pidfd_open fails with EPERM (seccomp), so the process
+	// cannot take file descriptors from other processes.
+	PidfdDenied bool `json:"pidfdDenied"`
+	// FileCreateDenied: creating a file in the temporary directory fails
+	// (Landlock).
+	FileCreateDenied bool `json:"fileCreateDenied"`
+	// OutsideReadDenied: listing "/" fails (Landlock).
+	OutsideReadDenied bool `json:"outsideReadDenied"`
+
+	CoreLimit      uint64 `json:"coreLimit"`
+	FileSizeLimit  uint64 `json:"fileSizeLimit"`
+	OpenFilesLimit uint64 `json:"openFilesLimit"`
+	MemoryLimit    uint64 `json:"memoryLimit"`
+	CPULimit       uint64 `json:"cpuLimit"`
+}
+
+// Task is a request leased to a worker by the API, with its input. The
+// worker supervisor receives the request and input over the task
+// transport and passes them on to a job process.
+type Task struct {
+	ID      string
+	Request Request
+	// Input is open for reading; the caller closes it.
+	Input *os.File
+}
+
+// Errors of the API's task source for a worker's result.
+var (
+	ErrUnknownTask   = errors.New("jobproto: unknown or expired task")
+	ErrInvalidResult = errors.New("jobproto: invalid result from worker")
 )
+
+// Error codes of a failed file. They are the API's FileError codes
+// (api/openapi.yaml); a test keeps Codes and the specification in sync.
+const (
+	CodeUnsupportedFormat       = "unsupported_format"
+	CodeFormatDisabled          = "format_disabled"
+	CodeTooLarge                = "too_large"
+	CodeTooManyPixels           = "too_many_pixels"
+	CodeTooManyFrames           = "too_many_frames"
+	CodeDecodeFailed            = "decode_failed"
+	CodeEncodeFailed            = "encode_failed"
+	CodeMemoryLimit             = "memory_limit_exceeded"
+	CodeTargetUnreachable       = "target_size_unreachable"
+	CodeStepNotApplicable       = "step_not_applicable"
+	CodeTimeout                 = "timeout"
+	CodeTooManyFiles            = "too_many_files"
+	CodeArchiveInvalid          = "archive_invalid"
+	CodeArchiveEntryUnsupported = "archive_entry_unsupported"
+	CodeInternal                = "internal"
+)
+
+// Codes lists every error code, in the order of the specification.
+var Codes = []string{
+	CodeUnsupportedFormat, CodeFormatDisabled, CodeTooLarge, CodeTooManyPixels, CodeTooManyFrames,
+	CodeDecodeFailed, CodeEncodeFailed, CodeMemoryLimit, CodeTargetUnreachable, CodeStepNotApplicable,
+	CodeTimeout, CodeTooManyFiles, CodeArchiveInvalid, CodeArchiveEntryUnsupported, CodeInternal,
+}
+
+// SkipCodes are the codes a worker may give for a skipped archive entry.
+var SkipCodes = []string{CodeArchiveEntryUnsupported, CodeTooLarge, CodeArchiveInvalid}
 
 // Error describes why a job failed. Messages never contain file contents.
 type Error struct {

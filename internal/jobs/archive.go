@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/benerages/pixsheaf/internal/jobproto"
 )
@@ -11,13 +12,6 @@ import (
 // Archive uploads (ADR 0022): the worker unpacks them in its sandbox and
 // returns the list of entries and the accepted entries' bytes; the API
 // stores each entry as a new file and queues the images.
-
-// skipCodes are the reasons a worker may give for a skipped entry.
-var skipCodes = map[string]bool{
-	"archive_entry_unsupported": true,
-	"too_large":                 true,
-	"archive_invalid":           true,
-}
 
 // unzipRequest builds the task for an archive. m.mu must be held.
 func (m *Manager) unzipRequest(f *file) jobproto.Request {
@@ -68,27 +62,25 @@ func (m *Manager) completeArchive(f *file, resp jobproto.Response, output io.Rea
 		return err
 	}
 	m.mu.Lock()
-	// Free the uploaded archive blob before checking and reserving storage
-	// for its extracted entries.
+	// Free the uploaded archive blob before reserving storage for its
+	// extracted entries.
 	m.removeInput(f)
-	if m.stored+m.receiving+resp.OutputBytes > m.lim.MaxStoredBytes {
-		m.failLocked(f, "too_large", "the server's storage is full; retry later")
+	res, ok := m.blobs.reserve(resp.OutputBytes)
+	if !ok {
+		m.failLocked(f, jobproto.CodeTooLarge, "the server's storage is full; retry later")
 		m.mu.Unlock()
 		return nil
 	}
-	m.receiving += resp.OutputBytes
 	m.mu.Unlock()
 
-	entries, err := m.storeEntries(resp.Entries, output)
+	entries, err := m.storeEntries(resp.Entries, output, res)
+	res.release()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.receiving -= resp.OutputBytes
 	j := f.job
 	cleanupEntries := func(list []entryFile) {
 		for _, e := range list {
-			if e.blob != "" {
-				_ = m.root.Remove(e.blob)
-			}
+			m.blobs.remove(e.blob, e.bytes)
 		}
 	}
 	if err != nil || f.status != FileProcessing || m.jobs[j.id] != j {
@@ -110,11 +102,9 @@ func (m *Manager) completeArchive(f *file, resp jobproto.Response, output io.Rea
 	f.status = FileDone
 	for _, e := range entries {
 		if e.code == "" && j.bytes+e.bytes > m.lim.MaxJobBytes {
-			if e.blob != "" {
-				_ = m.root.Remove(e.blob)
-			}
+			m.blobs.remove(e.blob, e.bytes)
 			e.blob, e.bytes = "", 0
-			e.code, e.msg = "too_large", skipMessage("too_large")
+			e.code, e.msg = jobproto.CodeTooLarge, skipMessage(jobproto.CodeTooLarge)
 		}
 		g := &file{
 			job: j, id: newID(), kind: KindImage, archive: f.id, index: len(j.files),
@@ -124,11 +114,10 @@ func (m *Manager) completeArchive(f *file, resp jobproto.Response, output io.Rea
 		switch {
 		case e.code != "":
 			g.status, g.errCode, g.errMsg = FileFailed, e.code, e.msg
-			m.filesFailed[metricCode(e.code)]++
+			m.filesFailed[e.code]++
 		default:
 			g.status = FileQueued
 			j.bytes += e.bytes
-			m.stored += e.bytes
 			m.queue.push(g)
 		}
 	}
@@ -144,7 +133,7 @@ func (m *Manager) validEntries(resp jobproto.Response, maxFiles int) error {
 	var total int64
 	for _, e := range resp.Entries {
 		switch {
-		case e.Code != "" && (!skipCodes[e.Code] || e.Bytes != 0):
+		case e.Code != "" && (!slices.Contains(jobproto.SkipCodes, e.Code) || e.Bytes != 0):
 			return fmt.Errorf("%w: skipped entry with code %q and %d bytes", ErrInvalidResult, e.Code, e.Bytes)
 		case e.Code == "" && (e.Bytes < 0 || e.Bytes > m.lim.MaxUploadBytes):
 			return fmt.Errorf("%w: entry of %d bytes", ErrInvalidResult, e.Bytes)
@@ -157,9 +146,10 @@ func (m *Manager) validEntries(resp jobproto.Response, maxFiles int) error {
 	return nil
 }
 
-// storeEntries reads the accepted entries from output into new blobs and
-// sniffs them. Entries that are not allowed images become failed files.
-func (m *Manager) storeEntries(listing []jobproto.ArchiveEntry, output io.Reader) ([]entryFile, error) {
+// storeEntries reads the accepted entries from output into new blobs
+// within res, and sniffs them. Entries that are not allowed images become
+// failed files.
+func (m *Manager) storeEntries(listing []jobproto.ArchiveEntry, output io.Reader, res *reservation) ([]entryFile, error) {
 	out := make([]entryFile, 0, len(listing))
 	for _, e := range listing {
 		ef := entryFile{name: e.Name, code: e.Code}
@@ -178,33 +168,22 @@ func (m *Manager) storeEntries(listing []jobproto.ArchiveEntry, output io.Reader
 			}
 			continue
 		}
-		name, w, err := m.create()
-		if err != nil {
-			return out, err
-		}
 		var head bytes.Buffer
-		n, err := io.Copy(io.MultiWriter(w, &limitedWriter{w: &head, n: SniffLen}), io.LimitReader(output, e.Bytes))
-		if cerr := w.Close(); err == nil {
-			err = cerr
-		}
-		ef.blob, ef.bytes = name, n
-		if err == nil && n != e.Bytes {
-			err = fmt.Errorf("%w: entry has %d of %d bytes", ErrInvalidResult, n, e.Bytes)
-		}
+		blob, err := res.put(io.TeeReader(output, &limitedWriter{w: &head, n: SniffLen}), e.Bytes)
 		if err != nil {
-			out = append(out, ef)
 			return out, err
 		}
+		ef.blob, ef.bytes = blob, e.Bytes
 		switch ef.format = Sniff(head.Bytes()); {
 		case ef.format == "":
 			ef.code, ef.msg = jobproto.CodeUnsupportedFormat, "the file is not an allowed image format"
-		case m.formatDisabled(ef.format):
+		case m.FormatDisabled(ef.format):
 			ef.code, ef.msg = jobproto.CodeFormatDisabled, "this image format is disabled on this server"
 		case ef.format == FormatZip:
-			ef.code, ef.msg = "archive_entry_unsupported", skipMessage("archive_entry_unsupported")
+			ef.code, ef.msg = jobproto.CodeArchiveEntryUnsupported, skipMessage(jobproto.CodeArchiveEntryUnsupported)
 		}
 		if ef.code != "" {
-			_ = m.root.Remove(name)
+			m.blobs.remove(ef.blob, ef.bytes)
 			ef.blob, ef.bytes = "", 0
 		}
 		out = append(out, ef)
@@ -214,9 +193,9 @@ func (m *Manager) storeEntries(listing []jobproto.ArchiveEntry, output io.Reader
 
 func skipMessage(code string) string {
 	switch code {
-	case "archive_entry_unsupported":
+	case jobproto.CodeArchiveEntryUnsupported:
 		return "symbolic links, encrypted entries, and nested archives are not supported"
-	case "too_large":
+	case jobproto.CodeTooLarge:
 		return "the entry is too large or compressed too strongly"
 	case jobproto.CodeUnsupportedFormat:
 		return "the file name must end in an image extension such as .jpg or .png"

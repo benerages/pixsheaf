@@ -23,31 +23,24 @@ func (m *Manager) Stats() Stats {
 	for code, n := range m.filesFailed {
 		failed[code] = n
 	}
+	stored, _ := m.blobs.usage()
 	return Stats{
 		Jobs:        len(m.jobs),
 		QueuedFiles: m.queue.len(),
-		InFlight:    m.inFlight,
-		StoredBytes: m.stored,
+		InFlight:    len(m.leases),
+		StoredBytes: stored,
 		FilesDone:   m.filesDone,
 		FilesFailed: failed,
 	}
 }
 
-// metricCodes are the error codes counted under their own label; anything
-// else (a code from a misbehaving worker, for example) counts as "other",
-// so that the number of metric series stays bounded.
-var metricCodes = map[string]bool{
-	jobproto.CodeUnsupportedFormat: true, jobproto.CodeFormatDisabled: true, jobproto.CodeTooManyPixels: true,
-	jobproto.CodeTooManyFrames: true, jobproto.CodeDecodeFailed: true,
-	jobproto.CodeEncodeFailed: true, jobproto.CodeMemoryLimit: true, jobproto.CodeStepNotApplicable: true,
-	jobproto.CodeTargetUnreachable: true, jobproto.CodeTimeout: true,
-	jobproto.CodeTooManyFiles: true, jobproto.CodeArchiveInvalid: true,
-	jobproto.CodeInternal: true, "too_large": true, "archive_entry_unsupported": true,
-}
-
-func metricCode(code string) string {
-	if metricCodes[code] {
-		return code
+// knownCodes are the API's file error codes; failLocked maps any other
+// code to CodeInternal, so that clients and the metrics (one series per
+// code) only ever see these.
+var knownCodes = func() map[string]bool {
+	m := make(map[string]bool, len(jobproto.Codes))
+	for _, c := range jobproto.Codes {
+		m[c] = true
 	}
-	return "other"
-}
+	return m
+}()

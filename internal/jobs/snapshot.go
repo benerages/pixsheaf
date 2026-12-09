@@ -66,21 +66,31 @@ func (j *job) snapshot() Job {
 		CreatedAt: j.created, ExpiresAt: j.expires,
 		Files: make([]File, 0, len(j.files)),
 	}
+	names := uniqueNames{}
+	j.eachImagePosition(func(f *file, index, total int) {
+		s.Files = append(s.Files, f.snapshotWith(index, total, names))
+	})
+	return s
+}
+
+// eachImagePosition calls fn for every file in order with its position
+// among the job's images (1-based; archives get the position of the image
+// before them) and the number of images. It counts once, so a pass over
+// all files stays linear.
+func (j *job) eachImagePosition(fn func(f *file, index, total int)) {
 	total := 0
 	for _, f := range j.files {
 		if f.kind == KindImage {
 			total++
 		}
 	}
-	names := uniqueNames{}
-	imgIndex := 0
+	index := 0
 	for _, f := range j.files {
 		if f.kind == KindImage {
-			imgIndex++
+			index++
 		}
-		s.Files = append(s.Files, f.snapshotWith(imgIndex, total, names))
+		fn(f, index, total)
 	}
-	return s
 }
 
 func (f *file) snapshot() File {
@@ -89,6 +99,16 @@ func (f *file) snapshot() File {
 }
 
 func (f *file) snapshotWith(index, total int, names uniqueNames) File {
+	s := f.snapshotUnnamed()
+	if f.out != nil {
+		s.OutputName = f.outputNameAt(index, total, names)
+	}
+	return s
+}
+
+// snapshotUnnamed is a snapshot without OutputName, for callers that name
+// the outputs themselves.
+func (f *file) snapshotUnnamed() File {
 	s := File{
 		ID: f.id, Index: f.index, Kind: f.kind, ArchiveID: f.archive, Status: f.status, Downloaded: f.downloaded,
 		InputBytes: f.inBytes, InputFormat: f.inFormat, InputWidth: f.inWidth, InputHeight: f.inHeight,
@@ -96,7 +116,7 @@ func (f *file) snapshotWith(index, total int, names uniqueNames) File {
 	}
 	if f.out != nil {
 		out := *f.out
-		s.Output, s.OutputBytes, s.OutputName = &out, f.outBytes, f.outputNameAt(index, total, names)
+		s.Output, s.OutputBytes = &out, f.outBytes
 	}
 	s.Source = SourceName(f.name)
 	return s

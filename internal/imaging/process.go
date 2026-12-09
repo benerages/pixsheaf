@@ -196,12 +196,16 @@ import (
 	"github.com/benerages/pixsheaf/internal/pipeline"
 )
 
-// saveFormats maps output formats to the C saver and its default quality.
-var saveFormats = map[string]struct {
+// saver is the C saver of an output format, its default quality, and
+// whether the format keeps an alpha channel.
+type saver struct {
 	id             C.int
 	defaultQuality int
 	alpha          bool
-}{
+}
+
+// saveFormats maps output formats to their savers.
+var saveFormats = map[string]saver{
 	"jpeg": {C.PX_JPEG, 82, false},
 	"png":  {C.PX_PNG, 0, true},
 	"webp": {C.PX_WEBP, 80, true},
@@ -283,32 +287,82 @@ func (s *session) free() {
 
 // Process decodes input, runs the pipeline, and encodes the result. The
 // header is checked against lim before any pixel data is decoded.
+//
+// Process owns the frames and the session; each step below frees what it
+// creates when it fails, and image.close is safe to call twice.
 func Process(input []byte, p pipeline.Pipeline, lim ProcessLimits) (Output, error) {
-	info, err := Inspect(input)
+	info, animated, maxFrames, err := checkInput(input, lim)
 	if err != nil {
 		return Output{}, err
 	}
-	if lim.MaxInputPixels > 0 && int64(info.Width)*int64(info.Height)*int64(info.Pages) > lim.MaxInputPixels {
-		return Output{}, fmt.Errorf("%w: input has %dx%d pixels in %d pages", ErrTooManyPixels, info.Width, info.Height, info.Pages)
+	s := &session{animated: animated}
+	defer s.free()
+	frames, err := s.load(input, info, maxFrames)
+	if err != nil {
+		return Output{}, err
 	}
+	defer closeAll(frames)
 
-	// GIF and WebP animations are processed frame by frame; for every other
-	// multi-page input (TIFF, HEIF) only the first page is used.
-	animated := info.Pages > 1 && (info.Format == "gif" || info.Format == "webp")
-	maxFrames := MaxFrames
+	format, conv, err := runPipeline(s, frames, p, info.Format, lim)
+	if err != nil {
+		return Output{}, err
+	}
+	out, err := prepareOutput(frames, format, p, lim)
+	if err != nil {
+		return Output{}, err
+	}
+	defer out.close()
+
+	data, err := encodeOutput(out, conv)
+	if err != nil {
+		if errors.Is(err, ErrEncode) && info.Format != "bmp" {
+			// Release the pipeline first, so that the check below gets the
+			// memory the encoder used.
+			closeAll(frames)
+			out.close()
+			s.free()
+			inPixels := int64(info.Width) * int64(info.Height) * int64(out.pages)
+			// final already includes all stacked frames for animated outputs.
+			need := EstimateBytes(inPixels, out.final.Pixels(), format, conv.Lossless)
+			return Output{}, encodeFailure(s, input, animated, err, need)
+		}
+		return Output{}, err
+	}
+	return Output{
+		Data: data, Format: format, Width: out.frameSize.Width, Height: out.frameSize.Height,
+		Pages: out.pages, Input: info,
+	}, nil
+}
+
+// checkInput reads the header and checks it against the limits. GIF and
+// WebP animations are processed frame by frame (animated); for every
+// other multi-page input (TIFF, HEIF) only the first page is used.
+func checkInput(input []byte, lim ProcessLimits) (info Info, animated bool, maxFrames int, err error) {
+	info, err = Inspect(input)
+	if err != nil {
+		return Info{}, false, 0, err
+	}
+	if lim.MaxInputPixels > 0 && int64(info.Width)*int64(info.Height)*int64(info.Pages) > lim.MaxInputPixels {
+		return Info{}, false, 0, fmt.Errorf("%w: input has %dx%d pixels in %d pages", ErrTooManyPixels, info.Width, info.Height, info.Pages)
+	}
+	animated = info.Pages > 1 && (info.Format == "gif" || info.Format == "webp")
+	maxFrames = MaxFrames
 	if lim.MaxFrames > 0 && lim.MaxFrames < maxFrames {
 		maxFrames = lim.MaxFrames
 	}
 	if animated && info.Pages > maxFrames {
-		return Output{}, fmt.Errorf("%w: %d frames, the limit is %d", ErrTooManyFrames, info.Pages, maxFrames)
+		return Info{}, false, 0, fmt.Errorf("%w: %d frames, the limit is %d", ErrTooManyFrames, info.Pages, maxFrames)
 	}
+	return info, animated, maxFrames, nil
+}
 
-	s := &session{animated: animated}
-	defer s.free()
+// load decodes the input: one image, or the frames of an animation.
+func (s *session) load(input []byte, info Info, maxFrames int) ([]*image, error) {
 	im := &image{}
 	if info.Format == "bmp" {
+		var err error
 		if im, err = loadBMP(input, info); err != nil {
-			return Output{}, err
+			return nil, err
 		}
 		// Return the decoded Go copy to the OS before libvips allocates.
 		debug.FreeOSMemory()
@@ -317,40 +371,44 @@ func Process(input []byte, p pipeline.Pipeline, lim ProcessLimits) (Output, erro
 		// output is encoded, so it gets a C copy instead of a Go pointer.
 		buf, n := s.cbytes(input), C.size_t(len(input))
 		var rc C.int
-		if animated {
+		if s.animated {
 			rc = C.px_load_all(buf, n, &im.p)
 		} else {
 			rc = C.px_load(buf, n, &im.p)
 		}
 		if rc != 0 {
-			return Output{}, vipsError(ErrDecode, "load")
+			return nil, vipsError(ErrDecode, "load")
 		}
 	}
-	frames := []*image{im}
-	if animated {
-		frames, err = splitFrames(im, maxFrames)
-		im.close()
-		if err != nil {
-			return Output{}, err
-		}
+	if !s.animated {
+		return []*image{im}, nil
 	}
-	defer func() {
-		for _, f := range frames {
-			f.close()
-		}
-	}()
+	frames, err := splitFrames(im, maxFrames)
+	im.close()
+	return frames, err
+}
 
-	format := pipeline.DefaultOutputFormat(info.Format)
+func closeAll(images []*image) {
+	for _, im := range images {
+		im.close()
+	}
+}
+
+// runPipeline runs the steps whose conditions match on every frame, and
+// returns the output format and the encoder settings of the last convert
+// step (or the default output format for the source).
+func runPipeline(s *session, frames []*image, p pipeline.Pipeline, sourceFormat string, lim ProcessLimits) (string, pipeline.Convert, error) {
+	format := pipeline.DefaultOutputFormat(sourceFormat)
 	var conv pipeline.Convert
 	for i, step := range p.Steps {
 		cur := frames[0].size()
-		if !step.When.Matches(pipeline.Facts{Size: cur, SourceFormat: info.Format}) {
+		if !step.When.Matches(pipeline.Facts{Size: cur, SourceFormat: sourceFormat}) {
 			continue
 		}
 		s.step = i
 		for _, f := range frames {
 			if err := runStep(s, f, step, cur, lim); err != nil {
-				return Output{}, fmt.Errorf("step %d (%s): %w", i, step.Op, err)
+				return "", pipeline.Convert{}, fmt.Errorf("step %d (%s): %w", i, step.Op, err)
 			}
 		}
 		if step.Convert != nil {
@@ -358,80 +416,98 @@ func Process(input []byte, p pipeline.Pipeline, lim ProcessLimits) (Output, erro
 			format = conv.Format
 		}
 	}
+	return format, conv, nil
+}
 
-	// Only GIF and WebP output keep the animation; other formats get the
-	// first frame (the other frames are never decoded).
-	frameSize, pages := frames[0].size(), 1
-	im = frames[0]
+// outputImage is the image to encode with its saver and settings.
+type outputImage struct {
+	// im is frames[0], or the frames joined into one animation; only a
+	// joined image belongs to the outputImage (see close).
+	im        *image
+	joined    bool
+	frameSize pipeline.Size
+	// final is the size of im, all frames included.
+	final pipeline.Size
+	pages int
+	saver saver
+	keep  C.int
+}
+
+func (o *outputImage) close() {
+	if o.joined {
+		o.im.close()
+	}
+}
+
+// prepareOutput joins the frames for an animated output (only GIF and
+// WebP keep the animation; other formats get the first frame, the other
+// frames are never decoded), converts the color space, selects the
+// metadata to keep, and flattens transparency for formats without it.
+func prepareOutput(frames []*image, format string, p pipeline.Pipeline, lim ProcessLimits) (*outputImage, error) {
+	sv, ok := saveFormats[format]
+	if !ok {
+		return nil, fmt.Errorf("%w: output format %s", ErrNotImplemented, format)
+	}
+	o := &outputImage{im: frames[0], frameSize: frames[0].size(), pages: 1, saver: sv}
 	if len(frames) > 1 && (format == "gif" || format == "webp") {
 		joined, err := joinFrames(frames)
 		if err != nil {
-			return Output{}, err
+			return nil, err
 		}
-		defer joined.close()
-		im, pages = joined, len(frames)
+		o.im, o.joined, o.pages = joined, true, len(frames)
 	}
+	if err := o.prepare(format, p); err != nil {
+		o.close()
+		return nil, err
+	}
+	o.final = o.im.size()
+	if lim.MaxOutputPixels > 0 && o.final.Pixels() > lim.MaxOutputPixels {
+		o.close()
+		return nil, fmt.Errorf("%w: output would have %dx%d pixels", ErrTooManyPixels, o.final.Width, o.final.Height)
+	}
+	return o, nil
+}
 
-	saver, ok := saveFormats[format]
-	if !ok {
-		return Output{}, fmt.Errorf("%w: output format %s", ErrNotImplemented, format)
-	}
+func (o *outputImage) prepare(format string, p pipeline.Pipeline) error {
+	im := o.im
 	// PDF embeds the image as DeviceRGB or DeviceGray, so it is always sRGB.
 	if p.ColorSpace == "srgb" || format == "pdf" {
 		if err := im.toSRGB(); err != nil {
-			return Output{}, asDecode(err)
+			return asDecode(err)
 		}
 	}
-	keep := C.int(C.VIPS_FOREIGN_KEEP_NONE)
+	o.keep = C.int(C.VIPS_FOREIGN_KEEP_NONE)
 	switch {
 	case p.Metadata.Keep:
-		keep = C.VIPS_FOREIGN_KEEP_ALL
+		o.keep = C.VIPS_FOREIGN_KEEP_ALL
 		if !p.Metadata.KeepLocation {
 			if err := im.apply("strip location", func(in *C.VipsImage, out **C.VipsImage) C.int { return C.px_strip_location(in, out) }); err != nil {
-				return Output{}, err
+				return err
 			}
 		}
 	case p.ColorSpace == "keep":
 		// Without its profile the unconverted image would show wrong colors.
-		keep = C.VIPS_FOREIGN_KEEP_ICC
+		o.keep = C.VIPS_FOREIGN_KEEP_ICC
 	}
-	if !saver.alpha {
+	if !o.saver.alpha {
 		if err := im.apply("flatten", func(in *C.VipsImage, out **C.VipsImage) C.int { return C.px_flatten(in, out) }); err != nil {
-			return Output{}, err
+			return err
 		}
 	}
+	return nil
+}
 
-	final := im.size()
-	if lim.MaxOutputPixels > 0 && final.Pixels() > lim.MaxOutputPixels {
-		return Output{}, fmt.Errorf("%w: output would have %dx%d pixels", ErrTooManyPixels, final.Width, final.Height)
-	}
-	var data []byte
+// encodeOutput encodes o with the quality, or searches the quality for the
+// target size.
+func encodeOutput(o *outputImage, conv pipeline.Convert) ([]byte, error) {
 	if conv.TargetSizeKb > 0 {
-		data, err = encodeToTarget(im, saver.id, conv, keep, conv.TargetSizeKb*1024)
-	} else {
-		quality := conv.Quality
-		if quality == 0 {
-			quality = saver.defaultQuality
-		}
-		data, err = encode(im, saver.id, conv, quality, keep)
+		return encodeToTarget(o.im, o.saver.id, conv, o.keep, conv.TargetSizeKb*1024)
 	}
-	if err != nil {
-		if errors.Is(err, ErrEncode) && info.Format != "bmp" {
-			// Release the pipeline first, so that the check below gets the
-			// memory the encoder used.
-			for _, f := range frames {
-				f.close()
-			}
-			im.close()
-			s.free()
-			inPixels := int64(info.Width) * int64(info.Height) * int64(pages)
-			// final already includes all stacked frames for animated outputs.
-			need := EstimateBytes(inPixels, final.Pixels(), format, conv.Lossless)
-			return Output{}, encodeFailure(s, input, animated, err, need)
-		}
-		return Output{}, err
+	quality := conv.Quality
+	if quality == 0 {
+		quality = o.saver.defaultQuality
 	}
-	return Output{Data: data, Format: format, Width: frameSize.Width, Height: frameSize.Height, Pages: pages, Input: info}, nil
+	return encode(o.im, o.saver.id, conv, quality, o.keep)
 }
 
 // splitFrames cuts a loaded animation into its frames.

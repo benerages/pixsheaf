@@ -14,12 +14,12 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/benerages/pixsheaf/internal/api"
+	"github.com/benerages/pixsheaf/internal/format"
 	"github.com/benerages/pixsheaf/internal/jobs"
 	"github.com/benerages/pixsheaf/internal/pipeline"
 	"github.com/benerages/pixsheaf/internal/version"
@@ -39,8 +39,6 @@ const eventPing = 15 * time.Second
 // Options configure the job API.
 type Options struct {
 	Jobs *jobs.Manager
-	// MaxSteps bounds pipeline steps (0: the hard limit).
-	MaxSteps int
 	// MaxWatermarkBytes bounds an image watermark; 0 disables them.
 	MaxWatermarkBytes int
 	// TrustedProxies may set X-Forwarded-For (ADR 0022).
@@ -103,20 +101,20 @@ func (a *jobAPI) withJob(allowCookie bool, next func(http.ResponseWriter, *http.
 
 func (a *jobAPI) capabilities(w http.ResponseWriter, _ *http.Request) {
 	lim := a.m.Limits()
-	maxSteps := pipeline.MaxSteps
-	if a.opts.MaxSteps > 0 && a.opts.MaxSteps < maxSteps {
-		maxSteps = a.opts.MaxSteps
-	}
-	inputs := make([]api.InputFormat, 0, 10)
-	for _, f := range []api.InputFormat{"jpeg", "png", "webp", "gif", "tiff", "bmp", "avif", "heif", "jxl", "zip"} {
-		if !slices.Contains(lim.DisabledFormats, string(f)) {
-			inputs = append(inputs, f)
+	var inputs []api.InputFormat
+	for _, f := range format.Inputs() {
+		if !a.m.FormatDisabled(f) {
+			inputs = append(inputs, api.InputFormat(f))
 		}
+	}
+	var outputs []api.OutputFormat
+	for _, f := range format.Outputs() {
+		outputs = append(outputs, api.OutputFormat(f))
 	}
 	writeJSON(w, http.StatusOK, api.Capabilities{
 		Version:         version.Version,
 		InputFormats:    inputs,
-		OutputFormats:   []api.OutputFormat{"jpeg", "png", "webp", "gif", "tiff", "bmp", "avif", "jxl", "pdf"},
+		OutputFormats:   outputs,
 		PipelineVersion: pipeline.Version,
 		Limits: api.Limits{
 			MaxUploadBytes:    int(lim.MaxUploadBytes),
@@ -125,7 +123,7 @@ func (a *jobAPI) capabilities(w http.ResponseWriter, _ *http.Request) {
 			MaxInputPixels:    int(lim.MaxInputPixels),
 			MaxOutputPixels:   int(lim.MaxOutputPixels),
 			MaxFrames:         lim.MaxFrames,
-			MaxSteps:          maxSteps,
+			MaxSteps:          pipeline.MaxSteps,
 			MaxWatermarkBytes: a.opts.MaxWatermarkBytes,
 			MaxArchiveBytes:   int(lim.MaxArchiveBytes),
 			MaxArchiveEntries: lim.MaxArchiveEntries,
@@ -214,8 +212,8 @@ func (a *jobAPI) createJob(w http.ResponseWriter, r *http.Request) {
 // checkPipeline validates a pipeline with the operator limits. Pointers
 // are relative to the request body.
 func (a *jobAPI) checkPipeline(raw json.RawMessage) []api.ValidationError {
-	lim := pipeline.Limits{MaxSteps: a.opts.MaxSteps, MaxWatermarkBytes: a.opts.MaxWatermarkBytes}
-	p, err := pipeline.Parse(raw, lim)
+	lim := pipeline.Limits{MaxWatermarkBytes: a.opts.MaxWatermarkBytes, NoImageWatermarks: a.opts.MaxWatermarkBytes == 0}
+	_, err := pipeline.Parse(raw, lim)
 	var perr *pipeline.Error
 	if errors.As(err, &perr) {
 		out := make([]api.ValidationError, 0, len(perr.Problems))
@@ -226,18 +224,6 @@ func (a *jobAPI) checkPipeline(raw json.RawMessage) []api.ValidationError {
 	}
 	if err != nil {
 		return []api.ValidationError{{Pointer: "/pipeline", Message: "is invalid"}}
-	}
-	if a.opts.MaxWatermarkBytes == 0 {
-		var out []api.ValidationError
-		for i, s := range p.Steps {
-			if s.Watermark != nil && s.Watermark.Image != "" {
-				out = append(out, api.ValidationError{
-					Pointer: fmt.Sprintf("/pipeline/steps/%d/params/image", i),
-					Message: "image watermarks are disabled on this server",
-				})
-			}
-		}
-		return out
 	}
 	return nil
 }
@@ -296,7 +282,7 @@ func (a *jobAPI) uploadFile(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	// The request's length bounds the file; -1 if it was sent chunked.
-	f, err := a.m.AddFileSized(id, name, part, r.ContentLength)
+	f, err := a.m.AddFile(id, name, part, r.ContentLength)
 	var mbe *http.MaxBytesError
 	switch {
 	case err == nil:
@@ -377,11 +363,12 @@ func (a *jobAPI) download(w http.ResponseWriter, _ *http.Request, id string) {
 		return
 	}
 	defer d.Release()
-	if d.IsArchive() {
+	switch d := d.(type) {
+	case *jobs.ArchiveDownload:
 		a.sendArchive(w, d)
-		return
+	case *jobs.FileDownload:
+		a.sendFile(w, d)
 	}
-	a.sendFile(w, d)
 }
 
 func (a *jobAPI) downloadFile(w http.ResponseWriter, r *http.Request, id string) {
@@ -408,7 +395,7 @@ func (a *jobAPI) downloadFile(w http.ResponseWriter, r *http.Request, id string)
 }
 
 // sendFile streams one result.
-func (a *jobAPI) sendFile(w http.ResponseWriter, d jobs.Download) {
+func (a *jobAPI) sendFile(w http.ResponseWriter, d *jobs.FileDownload) {
 	defer func() { _ = d.File.Close() }()
 	h := w.Header()
 	h.Set("Content-Type", d.ContentType)
@@ -491,7 +478,7 @@ func contentDisposition(name string) string {
 // before the first entry, so an error after it aborts the connection: a
 // cleanly ended response would hand the client a truncated archive as a
 // successful download, and the results are gone after it.
-func (a *jobAPI) sendArchive(w http.ResponseWriter, d jobs.Download) {
+func (a *jobAPI) sendArchive(w http.ResponseWriter, d *jobs.ArchiveDownload) {
 	h := w.Header()
 	h.Set("Content-Type", "application/zip")
 	h.Set("Content-Disposition", contentDisposition("pixsheaf-"+d.Created.UTC().Format("2006-01-02")+".zip"))
@@ -540,7 +527,7 @@ func (a *jobAPI) addEntry(zw *zip.Writer, e jobs.ZipEntry, modified time.Time) e
 }
 
 // toReport builds report.json (schema Report).
-func toReport(d jobs.Download) api.Report {
+func toReport(d *jobs.ArchiveDownload) api.Report {
 	r := api.Report{JobId: d.JobID, CreatedAt: d.Created.UTC(), Files: make([]api.ReportEntry, 0, len(d.Files))}
 	inZip := map[int]bool{}
 	for _, e := range d.Entries {

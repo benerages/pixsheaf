@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/benerages/pixsheaf/internal/format"
 )
 
 // Prefix is the common prefix of all configuration variables.
@@ -178,8 +180,8 @@ var settings = map[string]setting{
 			if alias, ok := formatAliases[f]; ok {
 				f = alias
 			}
-			if !inputFormats[f] {
-				return fmt.Errorf("unknown format %q; use a comma-separated list of jpeg, png, webp, gif, tiff, bmp, avif, heic, jxl, zip", part)
+			if !format.IsInput(f) {
+				return fmt.Errorf("unknown format %q; use a comma-separated list of %s", part, strings.Join(format.Inputs(), ", "))
 			}
 			if !seen[f] {
 				seen[f] = true
@@ -287,12 +289,6 @@ func intIn(lo, hi int, set func(*Config, int)) func(*Config, string) error {
 	}
 }
 
-// inputFormats are the upload formats that can be disabled, in the API's
-// names; formatAliases maps common alternative names to them.
-var (
-	inputFormats = map[string]bool{
-		"jpeg": true, "png": true, "webp": true, "gif": true, "tiff": true,
-		"bmp": true, "avif": true, "heif": true, "jxl": true, "zip": true,
-	}
-	formatAliases = map[string]string{"heic": "heif", "jpg": "jpeg", "tif": "tiff", "jpegxl": "jxl"}
-)
+// formatAliases maps common alternative names of upload formats to the
+// API's names (format.Inputs).
+var formatAliases = map[string]string{"heic": "heif", "jpg": "jpeg", "tif": "tiff", "jpegxl": "jxl"}

@@ -49,11 +49,11 @@ func TestFairQueueAlternatesClients(t *testing.T) {
 	big, _, _ := m.Create([]byte(`{}`), 5, Naming{}, "big")
 	small, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "small")
 	for range 5 {
-		if _, err := m.AddFile(big.ID, "b.png", bytes.NewReader(pngHeader)); err != nil {
+		if _, err := m.AddFile(big.ID, "b.png", bytes.NewReader(pngHeader), -1); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := m.AddFile(small.ID, "s.png", bytes.NewReader(pngHeader)); err != nil {
+	if _, err := m.AddFile(small.ID, "s.png", bytes.NewReader(pngHeader), -1); err != nil {
 		t.Fatal(err)
 	}
 	m.lim.MaxConcurrency = 10
@@ -110,7 +110,7 @@ func TestBatchDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"trip/day 1/IMG.heic", "trip/IMG.heic", "broken.png", "x.png"} {
-		if _, err := m.AddFile(j.ID, name, bytes.NewReader(pngHeader)); err != nil {
+		if _, err := m.AddFile(j.ID, name, bytes.NewReader(pngHeader), -1); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -123,12 +123,9 @@ func TestBatchDownload(t *testing.T) {
 	_ = m.Complete(task.ID, jobproto.Response{Error: &jobproto.Error{Code: "decode_failed", Message: "broken"}}, nil)
 	finish(t, m, "webp", 10, 10)
 
-	d, err := m.TakeDownload(j.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !d.IsArchive() || len(d.Entries) != 3 || len(d.Files) != 4 {
-		t.Fatalf("download: archive %v, %d entries, %d files", d.IsArchive(), len(d.Entries), len(d.Files))
+	d := takeArchive(t, m, j.ID)
+	if len(d.Entries) != 3 || len(d.Files) != 4 {
+		t.Fatalf("download: %d entries, %d files", len(d.Entries), len(d.Files))
 	}
 	want := []string{"trip/day 1/1_IMG_800x600.jpg", "trip/2_IMG_600x800.jpg", "4_x_10x10.webp"}
 	for i, e := range d.Entries {
@@ -152,8 +149,8 @@ func TestBatchDownload(t *testing.T) {
 		t.Errorf("second download: %v", err)
 	}
 	d.Release()
-	if n := countFiles(t, dir); n != 0 || m.stored != 0 {
-		t.Errorf("%d blobs, %d bytes stored after release", n, m.stored)
+	if n, stored := countFiles(t, dir), m.Stats().StoredBytes; n != 0 || stored != 0 {
+		t.Errorf("%d blobs, %d bytes stored after release", n, stored)
 	}
 }
 
@@ -161,17 +158,14 @@ func TestBatchNamesAreUnique(t *testing.T) {
 	m, _ := batchManager(t)
 	j, _, _ := m.Create([]byte(`{}`), 3, Naming{}, "c")
 	for _, name := range []string{"a/Photo.png", "b/photo.png", "PHOTO.jpg"} {
-		if _, err := m.AddFile(j.ID, name, bytes.NewReader(pngHeader)); err != nil {
+		if _, err := m.AddFile(j.ID, name, bytes.NewReader(pngHeader), -1); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for range 3 {
 		finish(t, m, "png", 1, 1)
 	}
-	d, err := m.TakeDownload(j.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := takeArchive(t, m, j.ID)
 	defer d.Release()
 	got := []string{d.Entries[0].Path, d.Entries[1].Path, d.Entries[2].Path}
 	if strings.Join(got, "|") != "Photo.png|photo (2).png|PHOTO (3).png" {
@@ -198,4 +192,18 @@ func TestPatterns(t *testing.T) {
 	if got := expandPattern("a/b\\c", v); got != "a_b_c.jpg" {
 		t.Errorf("separators in a pattern: %q", got)
 	}
+}
+
+// takeArchive takes the download of a job and expects a ZIP archive.
+func takeArchive(t *testing.T, m *Manager, id string) *ArchiveDownload {
+	t.Helper()
+	dl, err := m.TakeDownload(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok := dl.(*ArchiveDownload)
+	if !ok {
+		t.Fatalf("download is %T, want *ArchiveDownload", dl)
+	}
+	return d
 }
