@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -60,9 +59,14 @@ func TestArchiveDownloadAbortsOnError(t *testing.T) {
 		e.work(t, jobproto.Response{Output: &jobproto.ImageInfo{Format: "webp", Width: 1, Height: 1, Pages: 1}}, "result")
 	}
 	// Remove the stored results so that opening the first entry fails.
-	err := filepath.WalkDir(e.dir, func(path string, d fs.DirEntry, err error) error {
+	root, err := os.OpenRoot(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	err = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {
-			return os.Remove(path)
+			return root.Remove(path)
 		}
 		return err
 	})
