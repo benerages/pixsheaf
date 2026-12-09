@@ -1,11 +1,13 @@
 // Client-side mirror of the naming rules in internal/jobs/names.go. The
 // server stays authoritative; this only gives early feedback and an
 // example while the user types.
+import type { Schemas } from "./api/client";
 
 export const placeholders = ["name", "index", "width", "height", "date", "ext"] as const;
 export const maxPatternLength = 200;
 
-const extensions: Record<string, string> = {
+/** Output name extensions per format, as in internal/format. */
+const extensions: Record<Schemas["OutputFormat"], string> = {
   jpeg: "jpg",
   png: "png",
   webp: "webp",
@@ -58,6 +60,7 @@ export interface ExampleVars {
 
 /** Expands a valid pattern for one file, without the server's sanitizing. */
 export function expandPattern(pattern: string, v: ExampleVars): string {
+  const ext = (extensions as Record<string, string | undefined>)[v.format] ?? v.format;
   const digits = String(Math.max(v.total, 1)).length;
   const values: Record<string, string> = {
     name: v.name,
@@ -65,10 +68,10 @@ export function expandPattern(pattern: string, v: ExampleVars): string {
     width: String(v.width),
     height: String(v.height),
     date: v.date.toISOString().slice(0, 10),
-    ext: extensions[v.format] ?? v.format,
+    ext,
   };
   const base = pattern.replace(/\{(\w+)\}/g, (match, key: string) => values[key] ?? match);
-  return `${base}.${extensions[v.format] ?? v.format}`;
+  return `${base}.${ext}`;
 }
 
 /** The base name of an uploaded path, without folders and extension. */

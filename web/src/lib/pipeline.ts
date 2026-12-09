@@ -1,22 +1,31 @@
 // Builds pipeline documents (ADR 0009) from the quick settings of the UI.
 // The pipeline JSON is the single source of truth: quick settings produce
 // it, presets replace it, and the advanced editor edits it directly.
-import type { Pipeline } from "./api/client";
+import type { Pipeline, Schemas } from "./api/client";
 
-export type OutputFormat =
-  "keep" | "jpeg" | "png" | "webp" | "avif" | "jxl" | "gif" | "tiff" | "bmp" | "pdf";
+/** An output format of the API, or "keep" for each file's own format. */
+export type OutputFormat = "keep" | Schemas["OutputFormat"];
+
+/**
+ * The API's output formats in menu order. Typed as a record of the
+ * generated OutputFormat type, so a format added to or removed from the
+ * specification fails the type check here.
+ */
+const apiOutputFormats = {
+  jpeg: true,
+  png: true,
+  webp: true,
+  avif: true,
+  jxl: true,
+  gif: true,
+  tiff: true,
+  bmp: true,
+  pdf: true,
+} satisfies Record<Schemas["OutputFormat"], true>;
 
 export const outputFormats: OutputFormat[] = [
   "keep",
-  "jpeg",
-  "png",
-  "webp",
-  "avif",
-  "jxl",
-  "gif",
-  "tiff",
-  "bmp",
-  "pdf",
+  ...(Object.keys(apiOutputFormats) as Schemas["OutputFormat"][]),
 ];
 
 /** Formats with a quality setting. */

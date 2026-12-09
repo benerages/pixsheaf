@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/benerages/pixsheaf/internal/api"
+	"github.com/benerages/pixsheaf/internal/format"
 	"github.com/benerages/pixsheaf/internal/jobs"
 	"github.com/benerages/pixsheaf/internal/pipeline"
 	"github.com/benerages/pixsheaf/internal/version"
@@ -100,16 +101,20 @@ func (a *jobAPI) withJob(allowCookie bool, next func(http.ResponseWriter, *http.
 
 func (a *jobAPI) capabilities(w http.ResponseWriter, _ *http.Request) {
 	lim := a.m.Limits()
-	inputs := make([]api.InputFormat, 0, 10)
-	for _, f := range []api.InputFormat{"jpeg", "png", "webp", "gif", "tiff", "bmp", "avif", "heif", "jxl", "zip"} {
-		if !a.m.FormatDisabled(string(f)) {
-			inputs = append(inputs, f)
+	var inputs []api.InputFormat
+	for _, f := range format.Inputs() {
+		if !a.m.FormatDisabled(f) {
+			inputs = append(inputs, api.InputFormat(f))
 		}
+	}
+	var outputs []api.OutputFormat
+	for _, f := range format.Outputs() {
+		outputs = append(outputs, api.OutputFormat(f))
 	}
 	writeJSON(w, http.StatusOK, api.Capabilities{
 		Version:         version.Version,
 		InputFormats:    inputs,
-		OutputFormats:   []api.OutputFormat{"jpeg", "png", "webp", "gif", "tiff", "bmp", "avif", "jxl", "pdf"},
+		OutputFormats:   outputs,
 		PipelineVersion: pipeline.Version,
 		Limits: api.Limits{
 			MaxUploadBytes:    int(lim.MaxUploadBytes),

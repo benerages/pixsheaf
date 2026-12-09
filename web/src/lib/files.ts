@@ -1,6 +1,7 @@
 // Collecting files from drops, pickers, and the clipboard. Folder drops
 // are walked recursively; paths are kept so that the server can rebuild
 // the folder structure in the ZIP download.
+import type { Schemas } from "./api/client";
 
 export interface PickedFile {
   file: File;
@@ -16,8 +17,12 @@ export interface Picked {
   folder: boolean;
 }
 
-/** File name extensions the server accepts per upload format (ADR 0023). */
-const extensionsByFormat: Record<string, readonly string[]> = {
+/**
+ * File name extensions the server accepts per upload format (ADR 0023,
+ * internal/format). Keyed by the generated InputFormat type, so the type
+ * check fails when the specification gains or loses a format.
+ */
+const extensionsByFormat: Record<Schemas["InputFormat"], readonly string[]> = {
   jpeg: ["jpg", "jpeg", "jpe", "jfif"],
   png: ["png"],
   webp: ["webp"],
@@ -47,7 +52,9 @@ export type NameFilter = (path: string) => NameCheck;
  */
 export function nameFilter(formats: readonly string[] | null): NameFilter {
   const allowed = new Set(
-    (formats ?? Object.keys(extensionsByFormat)).flatMap((f) => extensionsByFormat[f] ?? []),
+    (formats ?? Object.keys(extensionsByFormat)).flatMap(
+      (f) => extensionsByFormat[f as Schemas["InputFormat"]] ?? [],
+    ),
   );
   return (path) => {
     const base = path.slice(path.lastIndexOf("/") + 1);

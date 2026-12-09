@@ -17,6 +17,8 @@ import (
 	"io"
 	"strings"
 	"unicode"
+
+	"github.com/benerages/pixsheaf/internal/format"
 )
 
 // Version is the pipeline format version this package implements.
@@ -187,9 +189,7 @@ func (e *Error) add(pointer, format string, args ...any) {
 }
 
 var (
-	outputFormats = set("jpeg", "png", "webp", "gif", "tiff", "bmp", "avif", "jxl", "pdf")
-	inputFormats  = set("jpeg", "png", "webp", "gif", "tiff", "bmp", "avif", "heif", "jxl")
-	gravities     = set("center", "north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest", "attention", "entropy")
+	gravities = set("center", "north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest", "attention", "entropy")
 )
 
 func set(values ...string) map[string]bool {
@@ -365,7 +365,7 @@ func validateCondition(c Condition, ptr string, e *Error) {
 		}
 		seen := map[string]bool{}
 		for i, f := range c.SourceFormat {
-			if !inputFormats[f] {
+			if !format.IsImageInput(f) {
 				e.add(fmt.Sprintf("%s/sourceFormat/%d", ptr, i), "unknown input format %q", f)
 			}
 			if seen[f] {
@@ -537,7 +537,7 @@ func isHexColor(s string) bool {
 
 func validateConvert(raw json.RawMessage, c Convert, ptr string, e *Error) {
 	present := jsonKeys(raw)
-	if !outputFormats[c.Format] {
+	if !format.IsOutput(c.Format) {
 		e.add(ptr+"/format", "unknown output format %q", c.Format)
 	}
 	if present["quality"] {

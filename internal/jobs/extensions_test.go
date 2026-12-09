@@ -1,6 +1,10 @@
 package jobs
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/benerages/pixsheaf/internal/format"
+)
 
 func TestAllowedExtension(t *testing.T) {
 	for name, want := range map[string]bool{
@@ -20,7 +24,7 @@ func FuzzAllowedExtension(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, name string) {
-		if AllowedExtension(name) && !allowedExtensions[lowerExt(name)] {
+		if AllowedExtension(name) && !format.UploadExtension(lowerExt(name)) {
 			t.Fatalf("accepted %q", name)
 		}
 	})

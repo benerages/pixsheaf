@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/benerages/pixsheaf/internal/format"
 	"github.com/benerages/pixsheaf/internal/jobproto"
 )
 
@@ -535,7 +536,7 @@ func validResult(resp jobproto.Response, maxBytes int64) error {
 	switch {
 	case o == nil:
 		return fmt.Errorf("%w: no output info", ErrInvalidResult)
-	case extensions[o.Format] == "":
+	case !format.IsOutput(o.Format):
 		return fmt.Errorf("%w: output format %q", ErrInvalidResult, o.Format)
 	case o.Width < 1 || o.Height < 1 || o.Pages < 1:
 		return fmt.Errorf("%w: output size", ErrInvalidResult)
@@ -657,7 +658,7 @@ func (m *Manager) takeOutput(f *file) (*FileDownload, error) {
 	blob, size := f.output, f.outBytes
 	f.output = ""
 	return &FileDownload{
-		File: out, Size: size, Name: path.Base(f.outputName(uniqueNames{})), ContentType: ContentType(f.out.Format),
+		File: out, Size: size, Name: path.Base(f.outputName(uniqueNames{})), ContentType: format.ContentType(f.out.Format),
 		release: func() { m.releaseBlobs(ZipEntry{blob: blob, Size: size}) },
 	}, nil
 }

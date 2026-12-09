@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/benerages/pixsheaf/internal/format"
 )
 
 // Name limits.
@@ -22,27 +24,6 @@ const (
 	// MaxPatternLen bounds a naming pattern.
 	MaxPatternLen = 200
 )
-
-// extensions maps output formats to file name extensions.
-var extensions = map[string]string{
-	"jpeg": "jpg", "png": "png", "webp": "webp", "gif": "gif", "tiff": "tif",
-	"bmp": "bmp", "avif": "avif", "jxl": "jxl", "pdf": "pdf",
-}
-
-// contentTypes maps output formats to media types.
-var contentTypes = map[string]string{
-	"jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif",
-	"tiff": "image/tiff", "bmp": "image/bmp", "avif": "image/avif", "jxl": "image/jxl",
-	"pdf": "application/pdf",
-}
-
-// ContentType returns the media type for an output format.
-func ContentType(format string) string {
-	if ct, ok := contentTypes[format]; ok {
-		return ct
-	}
-	return "application/octet-stream"
-}
 
 // sanitizeSegment keeps letters, digits, and " ._-" of one name segment
 // (others become "_"), at most limit characters, without leading or
@@ -112,14 +93,15 @@ func OutputName(uploaded, format string) string {
 	return finishName(base, format)
 }
 
-// finishName sanitizes a base name and appends the extension of format.
-func finishName(base, format string) string {
+// finishName sanitizes a base name and appends the extension of
+// outputFormat.
+func finishName(base, outputFormat string) string {
 	name := sanitizeSegment(base, maxBaseName)
 	if name == "" {
 		name = "image"
 	}
-	ext, ok := extensions[format]
-	if !ok {
+	ext := format.OutputExtension(outputFormat)
+	if ext == "" {
 		ext = "bin"
 	}
 	return name + "." + ext
@@ -182,7 +164,7 @@ func expandPattern(p string, v nameVars) string {
 		"{width}", strconv.Itoa(v.width),
 		"{height}", strconv.Itoa(v.height),
 		"{date}", v.date.UTC().Format("2006-01-02"),
-		"{ext}", extensions[v.format],
+		"{ext}", format.OutputExtension(v.format),
 	)
 	return finishName(r.Replace(p), v.format)
 }
