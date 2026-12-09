@@ -6,7 +6,6 @@ web/playwright.config.ts
 web/playwright-report
 web/test-results
 docs
-spikes
 tests
 assets/brand/png
 *.md

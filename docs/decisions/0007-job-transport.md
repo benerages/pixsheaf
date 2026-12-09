@@ -19,7 +19,7 @@ Workers have no IP address on any network, which is a stronger guarantee than op
 
 ## Amendment 2026-11-27: volume type after validation
 
-The spike in `spikes/uds-netnone/` tested two variants of the shared socket volume.
+The spike in `spikes/uds-netnone/` tested two variants of the shared socket volume. The spike was removed once `internal/selfcheck` covered its checks; it is in the history up to commit `29ceb8b`.
 
 | Variant | Result | Observation |
 |---|---|---|
