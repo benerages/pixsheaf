@@ -77,22 +77,35 @@ type Response struct {
 	OutputBytes int64 `json:"outputBytes"`
 }
 
-// Error codes match the API's FileError codes (api/openapi.yaml).
+// Error codes of a failed file. They are the API's FileError codes
+// (api/openapi.yaml); a test keeps Codes and the specification in sync.
 const (
-	CodeUnsupportedFormat = "unsupported_format"
-	CodeFormatDisabled    = "format_disabled"
-	CodeTooManyPixels     = "too_many_pixels"
-	CodeTooManyFrames     = "too_many_frames"
-	CodeDecodeFailed      = "decode_failed"
-	CodeEncodeFailed      = "encode_failed"
-	CodeMemoryLimit       = "memory_limit_exceeded"
-	CodeStepNotApplicable = "step_not_applicable"
-	CodeTargetUnreachable = "target_size_unreachable"
-	CodeTimeout           = "timeout"
-	CodeTooManyFiles      = "too_many_files"
-	CodeArchiveInvalid    = "archive_invalid"
-	CodeInternal          = "internal"
+	CodeUnsupportedFormat       = "unsupported_format"
+	CodeFormatDisabled          = "format_disabled"
+	CodeTooLarge                = "too_large"
+	CodeTooManyPixels           = "too_many_pixels"
+	CodeTooManyFrames           = "too_many_frames"
+	CodeDecodeFailed            = "decode_failed"
+	CodeEncodeFailed            = "encode_failed"
+	CodeMemoryLimit             = "memory_limit_exceeded"
+	CodeTargetUnreachable       = "target_size_unreachable"
+	CodeStepNotApplicable       = "step_not_applicable"
+	CodeTimeout                 = "timeout"
+	CodeTooManyFiles            = "too_many_files"
+	CodeArchiveInvalid          = "archive_invalid"
+	CodeArchiveEntryUnsupported = "archive_entry_unsupported"
+	CodeInternal                = "internal"
 )
+
+// Codes lists every error code, in the order of the specification.
+var Codes = []string{
+	CodeUnsupportedFormat, CodeFormatDisabled, CodeTooLarge, CodeTooManyPixels, CodeTooManyFrames,
+	CodeDecodeFailed, CodeEncodeFailed, CodeMemoryLimit, CodeTargetUnreachable, CodeStepNotApplicable,
+	CodeTimeout, CodeTooManyFiles, CodeArchiveInvalid, CodeArchiveEntryUnsupported, CodeInternal,
+}
+
+// SkipCodes are the codes a worker may give for a skipped archive entry.
+var SkipCodes = []string{CodeArchiveEntryUnsupported, CodeTooLarge, CodeArchiveInvalid}
 
 // Error describes why a job failed. Messages never contain file contents.
 type Error struct {

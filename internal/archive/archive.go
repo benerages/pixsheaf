@@ -17,13 +17,8 @@ import (
 	"io/fs"
 	"path"
 	"strings"
-)
 
-// Reasons for skipped entries; they are FileError codes of the API.
-const (
-	SkipUnsupported = "archive_entry_unsupported"
-	SkipTooLarge    = "too_large"
-	SkipInvalid     = "archive_invalid"
+	"github.com/benerages/pixsheaf/internal/jobproto"
 )
 
 // Errors that fail the whole archive.
@@ -80,7 +75,7 @@ func Scan(data []byte, lim Limits) ([]Entry, error) {
 		e := Entry{Name: CleanName(f.Name), index: i}
 		e.Bytes, e.Skip = check(f, lim, archiveSize)
 		if e.Skip == "" && total+e.Bytes > lim.MaxTotalBytes {
-			e.Skip = SkipTooLarge
+			e.Skip = jobproto.CodeTooLarge
 		}
 		if e.Skip == "" {
 			total += e.Bytes
@@ -98,9 +93,9 @@ func check(f *zip.File, lim Limits, archiveSize uint64) (int64, string) {
 	switch {
 	case f.Mode()&fs.ModeSymlink != 0, f.Flags&0x1 != 0:
 		// Symbolic links and encrypted entries.
-		return 0, SkipUnsupported
+		return 0, jobproto.CodeArchiveEntryUnsupported
 	case f.Method != zip.Store && f.Method != zip.Deflate:
-		return 0, SkipUnsupported
+		return 0, jobproto.CodeArchiveEntryUnsupported
 	}
 	limit := lim.MaxEntryBytes
 	if f.Method == zip.Deflate && lim.MaxRatio > 0 && limit > 0 {
@@ -118,25 +113,25 @@ func check(f *zip.File, lim Limits, archiveSize uint64) (int64, string) {
 	}
 	rc, err := f.Open()
 	if err != nil {
-		return 0, SkipInvalid
+		return 0, jobproto.CodeArchiveInvalid
 	}
 	defer func() { _ = rc.Close() }()
 	head := make([]byte, 8)
 	k, err := io.ReadFull(rc, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return 0, SkipInvalid
+		return 0, jobproto.CodeArchiveInvalid
 	}
 	if isArchive(head[:k]) {
-		return 0, SkipUnsupported
+		return 0, jobproto.CodeArchiveEntryUnsupported
 	}
 	// Reading to the end also verifies the size and CRC-32 from the header.
 	n, err := io.Copy(io.Discard, io.LimitReader(rc, limit-int64(k)+1))
 	n += int64(k)
 	switch {
 	case n > limit:
-		return 0, SkipTooLarge
+		return 0, jobproto.CodeTooLarge
 	case err != nil:
-		return 0, SkipInvalid
+		return 0, jobproto.CodeArchiveInvalid
 	}
 	return n, ""
 }

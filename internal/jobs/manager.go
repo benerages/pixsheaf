@@ -556,7 +556,7 @@ func (m *Manager) Complete(taskID string, resp jobproto.Response, output io.Read
 	// storing the result, and reserve the output bytes against MaxStoredBytes.
 	m.removeInput(f)
 	if m.stored+m.receiving+resp.OutputBytes > m.lim.MaxStoredBytes {
-		m.failLocked(f, "too_large", "the server's storage is full; retry later")
+		m.failLocked(f, jobproto.CodeTooLarge, "the server's storage is full; retry later")
 		m.mu.Unlock()
 		return nil
 	}
@@ -615,14 +615,19 @@ func validResult(resp jobproto.Response, maxBytes int64) error {
 	return nil
 }
 
-// failLocked marks a file failed and drops its input. m.mu must be held.
+// failLocked marks a file failed and drops its input. A code that is not
+// one of the API's (from a misbehaving worker, for example) becomes
+// CodeInternal. m.mu must be held.
 func (m *Manager) failLocked(f *file, code, msg string) {
 	if f.status == FileCanceled || f.status == FileDone {
 		return
 	}
+	if !knownCodes[code] {
+		code, msg = jobproto.CodeInternal, "the worker reported an unknown error"
+	}
 	m.removeInput(f)
 	f.status, f.errCode, f.errMsg = FileFailed, code, msg
-	m.filesFailed[metricCode(code)]++
+	m.filesFailed[code]++
 	m.signal()
 }
 

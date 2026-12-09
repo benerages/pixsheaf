@@ -510,3 +510,27 @@ func TestSnapshotDeduplicatesOutputNames(t *testing.T) {
 		t.Errorf("snapshot output names = %q, %q", got.Files[0].OutputName, got.Files[1].OutputName)
 	}
 }
+
+func TestUnknownWorkerCodeBecomesInternal(t *testing.T) {
+	m, _, _ := newManager(t)
+	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
+	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
+		t.Fatal(err)
+	}
+	task, err := m.Claim(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = task.Input.Close()
+	resp := jobproto.Response{Error: &jobproto.Error{Code: "made_up", Message: "?"}}
+	if err := m.Complete(task.ID, resp, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := m.Get(j.ID)
+	if f := got.Files[0]; f.Status != FileFailed || f.ErrorCode != jobproto.CodeInternal {
+		t.Errorf("file %+v, want failed with %q", f, jobproto.CodeInternal)
+	}
+	if n := m.Stats().FilesFailed[jobproto.CodeInternal]; n != 1 {
+		t.Errorf("internal failures counted %d, want 1", n)
+	}
+}

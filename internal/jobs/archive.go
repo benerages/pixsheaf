@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/benerages/pixsheaf/internal/jobproto"
 )
@@ -11,13 +12,6 @@ import (
 // Archive uploads (ADR 0022): the worker unpacks them in its sandbox and
 // returns the list of entries and the accepted entries' bytes; the API
 // stores each entry as a new file and queues the images.
-
-// skipCodes are the reasons a worker may give for a skipped entry.
-var skipCodes = map[string]bool{
-	"archive_entry_unsupported": true,
-	"too_large":                 true,
-	"archive_invalid":           true,
-}
 
 // unzipRequest builds the task for an archive. m.mu must be held.
 func (m *Manager) unzipRequest(f *file) jobproto.Request {
@@ -72,7 +66,7 @@ func (m *Manager) completeArchive(f *file, resp jobproto.Response, output io.Rea
 	// for its extracted entries.
 	m.removeInput(f)
 	if m.stored+m.receiving+resp.OutputBytes > m.lim.MaxStoredBytes {
-		m.failLocked(f, "too_large", "the server's storage is full; retry later")
+		m.failLocked(f, jobproto.CodeTooLarge, "the server's storage is full; retry later")
 		m.mu.Unlock()
 		return nil
 	}
@@ -114,7 +108,7 @@ func (m *Manager) completeArchive(f *file, resp jobproto.Response, output io.Rea
 				_ = m.root.Remove(e.blob)
 			}
 			e.blob, e.bytes = "", 0
-			e.code, e.msg = "too_large", skipMessage("too_large")
+			e.code, e.msg = jobproto.CodeTooLarge, skipMessage(jobproto.CodeTooLarge)
 		}
 		g := &file{
 			job: j, id: newID(), kind: KindImage, archive: f.id, index: len(j.files),
@@ -124,7 +118,7 @@ func (m *Manager) completeArchive(f *file, resp jobproto.Response, output io.Rea
 		switch {
 		case e.code != "":
 			g.status, g.errCode, g.errMsg = FileFailed, e.code, e.msg
-			m.filesFailed[metricCode(e.code)]++
+			m.filesFailed[e.code]++
 		default:
 			g.status = FileQueued
 			j.bytes += e.bytes
@@ -144,7 +138,7 @@ func (m *Manager) validEntries(resp jobproto.Response, maxFiles int) error {
 	var total int64
 	for _, e := range resp.Entries {
 		switch {
-		case e.Code != "" && (!skipCodes[e.Code] || e.Bytes != 0):
+		case e.Code != "" && (!slices.Contains(jobproto.SkipCodes, e.Code) || e.Bytes != 0):
 			return fmt.Errorf("%w: skipped entry with code %q and %d bytes", ErrInvalidResult, e.Code, e.Bytes)
 		case e.Code == "" && (e.Bytes < 0 || e.Bytes > m.lim.MaxUploadBytes):
 			return fmt.Errorf("%w: entry of %d bytes", ErrInvalidResult, e.Bytes)
@@ -201,7 +195,7 @@ func (m *Manager) storeEntries(listing []jobproto.ArchiveEntry, output io.Reader
 		case m.FormatDisabled(ef.format):
 			ef.code, ef.msg = jobproto.CodeFormatDisabled, "this image format is disabled on this server"
 		case ef.format == FormatZip:
-			ef.code, ef.msg = "archive_entry_unsupported", skipMessage("archive_entry_unsupported")
+			ef.code, ef.msg = jobproto.CodeArchiveEntryUnsupported, skipMessage(jobproto.CodeArchiveEntryUnsupported)
 		}
 		if ef.code != "" {
 			_ = m.root.Remove(name)
@@ -214,9 +208,9 @@ func (m *Manager) storeEntries(listing []jobproto.ArchiveEntry, output io.Reader
 
 func skipMessage(code string) string {
 	switch code {
-	case "archive_entry_unsupported":
+	case jobproto.CodeArchiveEntryUnsupported:
 		return "symbolic links, encrypted entries, and nested archives are not supported"
-	case "too_large":
+	case jobproto.CodeTooLarge:
 		return "the entry is too large or compressed too strongly"
 	case jobproto.CodeUnsupportedFormat:
 		return "the file name must end in an image extension such as .jpg or .png"

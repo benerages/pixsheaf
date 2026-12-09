@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+
+	"github.com/benerages/pixsheaf/internal/jobproto"
 )
 
 var lim = Limits{MaxEntries: 100, MaxFiles: 50, MaxEntryBytes: 1 << 20, MaxTotalBytes: 3 << 20, MaxRatio: 100}
@@ -91,10 +93,10 @@ func TestScanAndWrite(t *testing.T) {
 	}{
 		{"photos/a.jpg", 1000, ""},
 		{"etc/b.png", 2000, ""},
-		{"link.jpg", 0, SkipUnsupported},
-		{"inner.zip", 0, SkipUnsupported},
-		{"bomb.png", 0, SkipTooLarge},
-		{"big.png", 0, SkipTooLarge},
+		{"link.jpg", 0, jobproto.CodeArchiveEntryUnsupported},
+		{"inner.zip", 0, jobproto.CodeArchiveEntryUnsupported},
+		{"bomb.png", 0, jobproto.CodeTooLarge},
+		{"big.png", 0, jobproto.CodeTooLarge},
 		{"abs/c.gif", 6, ""},
 	}
 	if len(entries) != len(want) {
@@ -134,7 +136,7 @@ func TestScanLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entries[0].Skip != "" || entries[1].Skip != SkipTooLarge || entries[2].Skip != "" {
+	if entries[0].Skip != "" || entries[1].Skip != jobproto.CodeTooLarge || entries[2].Skip != "" {
 		t.Errorf("total limit: %+v", entries)
 	}
 	for _, bad := range [][]byte{nil, []byte("PK\x03\x04 not really"), noise(5000)} {
@@ -165,7 +167,7 @@ func TestScanRawHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := []string{entries[0].Skip, entries[1].Skip, entries[2].Skip, entries[3].Skip}
-	if strings.Join(got, ",") != ","+SkipInvalid+","+SkipUnsupported+","+SkipUnsupported {
+	if strings.Join(got, ",") != ","+jobproto.CodeArchiveInvalid+","+jobproto.CodeArchiveEntryUnsupported+","+jobproto.CodeArchiveEntryUnsupported {
 		t.Errorf("skips %v", got)
 	}
 }
@@ -190,8 +192,8 @@ func TestScanSpoofedCompressedSizeCannotBypassRatio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Skip != SkipTooLarge {
-		t.Errorf("spoofed bomb entry = %+v, want SkipTooLarge", entries)
+	if len(entries) != 1 || entries[0].Skip != jobproto.CodeTooLarge {
+		t.Errorf("spoofed bomb entry = %+v, want too_large", entries)
 	}
 }
 
