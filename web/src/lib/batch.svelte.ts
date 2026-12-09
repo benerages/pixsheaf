@@ -48,6 +48,8 @@ export class Batch {
   jobStatus = $state<Job["status"] | "">("");
   zipDownloaded = $state(false);
   error = $state("");
+  /** True while the job is being created, before `started` turns true. */
+  starting = $state(false);
   /**
    * Archive entries left out because their format is not supported.
    * Dismissed entries stay, so that later job updates do not bring them back.
@@ -101,14 +103,24 @@ export class Batch {
 
   async start(pipeline: Pipeline, naming: Naming): Promise<void> {
     const local = this.rows.filter((r) => r.local);
-    if (local.length === 0) {
+    // A second click while the job is being created would create a second
+    // job and upload every file twice.
+    if (local.length === 0 || this.starting || this.job) {
       return;
     }
     this.error = "";
     const controller = new AbortController();
     this.controller = controller;
+    this.starting = true;
     try {
-      const job = await createJob(pipeline, local.length, naming, controller.signal);
+      let job: JobHandle;
+      try {
+        job = await createJob(pipeline, local.length, naming, controller.signal);
+      } finally {
+        if (this.controller === controller) {
+          this.starting = false;
+        }
+      }
       this.job = job;
       this.stop = followJob(
         job,
@@ -282,6 +294,7 @@ export class Batch {
       void deleteJob(this.job);
     }
     this.job = null;
+    this.starting = false;
     this.jobStatus = "";
     this.zipDownloaded = false;
     this.rows = [];
