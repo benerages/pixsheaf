@@ -3,8 +3,10 @@
 # weekly rebuild would not pick up codec fixes. The job verifies the new
 # lock with the libvips tests and opens a pull request.
 #
-# Pull requests opened with GITHUB_TOKEN do not trigger other workflows;
-# the full container tests and Grype run when the pull request is merged.
+# Pull requests opened with GITHUB_TOKEN do not trigger other workflows, so
+# the job starts ci, container, and codeql on the branch by hand
+# (workflow_dispatch is exempt from that rule). Their check runs land on
+# the branch head and satisfy the required checks of the pull request.
 # Requires: Settings > Actions > General > "Allow GitHub Actions to create
 # and approve pull requests".
 name: wolfi-lock
@@ -29,6 +31,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write # start the required checks on the branch
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
@@ -65,4 +68,7 @@ jobs:
           git push origin "$branch"
           gh pr create --base main --head "$branch" \
             --title "build(worker): refresh Wolfi base digest and package lock" \
-            --body "Weekly refresh by the wolfi-lock workflow (ADR 0018). The libvips tests passed with the new lock. Container tests and Grype run after merge."
+            --body "Weekly refresh by the wolfi-lock workflow (ADR 0018). The libvips tests passed with the new lock; ci, container, and codeql were started on this branch for the required checks."
+          for workflow in ci.yml container.yml codeql.yml; do
+            gh workflow run "$workflow" --ref "$branch"
+          done
