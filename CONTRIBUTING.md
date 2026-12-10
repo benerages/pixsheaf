@@ -53,5 +53,5 @@ Patch releases are automatic: on the 3rd of every month `patch-release.yml` runs
 ## Maintenance
 
 - Renovate opens pull requests for all dependencies; digest updates and security updates merge themselves once CI is green, everything else waits for review.
-- `wolfi-lock.yml` opens a pull request with refreshed Wolfi packages every Monday; review and merge it.
+- `wolfi-lock.yml` opens a pull request with refreshed Wolfi packages every Monday and starts the required checks on it; review and merge it once they are green.
 - `container.yml` rebuilds and scans the images every Monday; a failure usually means a new vulnerability with a fix, whose update pull request is then already open.

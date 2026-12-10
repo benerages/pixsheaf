@@ -6,6 +6,8 @@ on:
   pull_request:
   schedule:
     - cron: "41 3 * * 3"
+  # wolfi-lock.yml starts it on its pull request branch.
+  workflow_dispatch:
 
 permissions: {}
 
