@@ -1,4 +1,4 @@
-# Cuts a patch release once a month when main has changed since the last
+# Cuts a patch release once a week when main has changed since the last
 # release. Dependency and base image updates reach users only through a
 # release: the weekly container rebuild tests the images but publishes
 # nothing. scripts/patch-release.sh releases only fixes and updates with
@@ -7,8 +7,9 @@ name: patch-release
 
 on:
   schedule:
-    # 3rd of every month, 05:17 UTC.
-    - cron: "17 5 3 * *"
+    # Every Tuesday, 05:17 UTC: after the Monday image rebuild and Wolfi
+    # lock refresh, so their fixes go out in the same week.
+    - cron: "17 5 * * 2"
   workflow_dispatch:
     inputs:
       dry_run:
