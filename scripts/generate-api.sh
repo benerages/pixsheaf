@@ -28,7 +28,7 @@ echo "generated internal/api/api.gen.go"
 docker run --rm --user "$(id -u):$(id -g)" \
   -e HOME=/tmp -e npm_config_ignore_scripts=true -e npm_config_prefix=/tmp/npm-global \
   -v "$PWD:/src" -w /src/web "$node_image" sh -euc '
-    npm install --global pnpm@12.23.0 > /dev/null
+    npm install --global pnpm@12.26.0 > /dev/null
     pnpm=/tmp/npm-global/bin/pnpm
     $pnpm install --frozen-lockfile --store-dir /tmp/pnpm-store > /dev/null
     $pnpm run --silent gen:api
