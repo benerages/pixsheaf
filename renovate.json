@@ -8,6 +8,14 @@
   "minimumReleaseAge": "7 days",
   "internalChecksFilter": "strict",
   "automergeStrategy": "squash",
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/__fixtures__/**"
+  ],
   "labels": [
     "dependencies"
   ],
@@ -44,12 +52,19 @@
       "allowedVersions": "<6.1.0"
     },
     {
-      "description": "Keep the Playwright library and its browser image in step (tests/e2e/ui.Dockerfile)",
+      "description": "Keep the Playwright library and its browser image in step (tests/e2e/ui.Dockerfile). ignorePaths above is the config:recommended default without **/test/** and **/tests/**, so that Renovate sees that Dockerfile at all",
       "matchPackageNames": [
         "@playwright/test",
         "mcr.microsoft.com/playwright"
       ],
       "groupName": "Playwright"
+    },
+    {
+      "description": "mcr.microsoft.com publishes no release timestamps, so the release-age check cannot hold the browser image; the @playwright/test update of the same version in the Playwright group carries the 7-day gate",
+      "matchPackageNames": [
+        "mcr.microsoft.com/playwright"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
       "description": "Enforce the 7-day minimum release age for npm updates, matching web/pnpm-workspace.yaml (ADR 0013); overrides the 3-day default from config:best-practices",
