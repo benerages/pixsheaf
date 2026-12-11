@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 NODE_IMAGE="${NODE_IMAGE:-node:26.13.1-trixie-slim}"
 # Keep the literal pnpm@X.Y.Z below: Renovate updates it (renovate.json).
-PNPM_PKG="pnpm@12.23.0"
+PNPM_PKG="pnpm@12.26.0"
 
 rm -f web/pnpm-lock.yaml
 
