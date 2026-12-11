@@ -13,7 +13,7 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823
 # --- Web UI ---------------------------------------------------------------
 FROM ${NODE_IMAGE} AS web
 ENV npm_config_ignore_scripts=true
-RUN npm install --global pnpm@12.26.0
+RUN npm install --global pnpm@12.27.0
 WORKDIR /src/web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
