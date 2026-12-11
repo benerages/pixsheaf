@@ -9,7 +9,7 @@ FROM mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823e
 # requires. The tests only run the Playwright CLI, so the engine check is
 # relaxed for this install alone; the lockfile still applies.
 ENV HOME=/tmp npm_config_ignore_scripts=true
-RUN npm install --global pnpm@12.23.0
+RUN npm install --global pnpm@12.27.0
 WORKDIR /src/web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile --config.engine-strict=false
