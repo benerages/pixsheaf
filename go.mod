@@ -7,7 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/elastic/go-seccomp-bpf v1.6.0
 	github.com/landlock-lsm/go-landlock v0.11.2
-	github.com/oapi-codegen/runtime v1.9.1
+	github.com/oapi-codegen/runtime v1.10.0
 	golang.org/x/image v0.48.0
 	golang.org/x/sys v0.51.0
 )
