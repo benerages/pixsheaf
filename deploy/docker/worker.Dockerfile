@@ -16,7 +16,7 @@
 #   scripts/update-worker-pins.sh
 
 ARG GO_IMAGE=golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001
-ARG WOLFI_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:3a97cc2ccbb589a53d256882949da5ec51d043b5c832c8ceeea7e48c732a00ee
+ARG WOLFI_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:cfff18f50a493b2187d38f35387a4ba2c906ecbc9fc80c3434fdb526837ed063
 
 FROM ${GO_IMAGE} AS go
 
