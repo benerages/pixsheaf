@@ -3,6 +3,7 @@
 // preset gives the same result in the UI and through the API (ADR 0022).
 import { getPresets, type Preset } from "./api/client";
 import { parsePipeline } from "./pipeline";
+import { presetId } from "./preset-id";
 
 const storageKey = "pixsheaf.presets";
 
@@ -60,10 +61,7 @@ class Presets {
   }
 
   save(preset: Preset): Preset {
-    // Prevent an imported preset from shadowing a bundled preset's ID.
-    const saved = this.bundled.some((b) => b.id === preset.id)
-      ? { ...preset, id: slug(preset.title) }
-      : preset;
+    const saved = { ...preset, id: presetId(preset, this.custom, this.bundled) };
     this.custom = [...this.custom.filter((p) => p.id !== saved.id), saved];
     this.persist();
     return saved;
@@ -84,17 +82,6 @@ class Presets {
 }
 
 export const presets = new Presets();
-
-/** A preset id from a title: lowercase letters, digits, and dashes. */
-export function slug(title: string): string {
-  const s = title
-    .normalize("NFKD")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 50);
-  return `custom-${s || "preset"}`;
-}
 
 /** Offers a preset as a JSON file download. */
 export function exportPreset(preset: Preset): void {

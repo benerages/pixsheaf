@@ -11,7 +11,8 @@
     type Gravity,
     type ResizeMode,
   } from "../pipeline";
-  import { exportPreset, importPreset, presets, slug } from "../presets.svelte";
+  import { slug } from "../preset-id";
+  import { exportPreset, importPreset, presets } from "../presets.svelte";
   import { expandPattern, type ExampleVars } from "../naming";
 
   let {
