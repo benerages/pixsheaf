@@ -144,6 +144,7 @@ type job struct {
 	bytes       int64
 	canceled    bool
 	downloading bool
+	closed      bool // CloseUploads was called
 }
 
 // File kinds (api/openapi.yaml).
@@ -290,7 +291,8 @@ func (m *Manager) Get(id string) (Job, error) {
 
 // CloseUploads stops accepting further uploads for a job by lowering its
 // expected file count to the uploads already received or in progress. The
-// job then moves to processing or done as soon as in-flight uploads finish.
+// job then moves to processing or done as soon as in-flight uploads finish;
+// one that fails lowers the count further (uploadFailed).
 func (m *Manager) CloseUploads(id string) (Job, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -298,6 +300,7 @@ func (m *Manager) CloseUploads(id string) (Job, error) {
 	if !ok {
 		return Job{}, ErrNotFound
 	}
+	j.closed = true
 	if target := j.uploads + j.pending; target < j.expected {
 		j.expected = target
 		m.signal()
@@ -343,6 +346,7 @@ func (m *Manager) AddFile(id, uploadedName string, r io.Reader, size int64) (Fil
 		delete(m.clientUploads, j.client)
 	}
 	if err != nil {
+		m.uploadFailed(j)
 		return File{}, err
 	}
 	if _, ok := m.jobs[id]; !ok || j.canceled {
@@ -351,6 +355,7 @@ func (m *Manager) AddFile(id, uploadedName string, r io.Reader, size int64) (Fil
 	}
 	if j.bytes+n > m.lim.MaxJobBytes {
 		m.blobs.remove(blob, n)
+		m.uploadFailed(j)
 		return File{}, ErrJobTooLarge
 	}
 	f := &file{
@@ -366,6 +371,16 @@ func (m *Manager) AddFile(id, uploadedName string, r io.Reader, size int64) (Fil
 	m.queue.push(f)
 	m.signal()
 	return f.snapshot(), nil
+}
+
+// uploadFailed stops a closed job from waiting for an upload that failed: it
+// accepts no other in its place. An open job keeps its expected count, so
+// that the client can retry. m.mu must be held.
+func (m *Manager) uploadFailed(j *job) {
+	if j.closed {
+		j.expected = j.uploads + j.pending
+		m.signal()
+	}
 }
 
 // clientBusy reports whether client has as many uploads in progress, or
