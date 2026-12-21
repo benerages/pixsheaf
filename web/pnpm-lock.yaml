@@ -196,8 +196,8 @@ importers:
         specifier: 1.65.2
         version: 1.65.2
       '@redocly/cli':
-        specifier: 2.88.0
-        version: 2.88.0
+        specifier: 2.92.0
+        version: 2.92.0
       '@sveltejs/vite-plugin-svelte':
         specifier: 7.3.3
         version: 7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.2(jiti@2.7.0))
@@ -349,9 +349,9 @@ packages:
   '@redocly/ajv@8.11.2':
     resolution: {integrity: sha512-io1JpnwtIcvojV7QKDUSIuMN/ikdOUd1ReEnUnMKGfDVridQZ31J0MmIuqwuRjWDZfmvr+Q0MqCcfHM2gTivOg==}
 
-  '@redocly/cli@2.88.0':
-    resolution: {integrity: sha512-Rto7RP7xsSkF9sYgnk8guexZ0e+nhKv9nwe04t4mIffQkxz9Dv4X1fgxwdk4FGTdassBrD2Hr+aFHvor74YfFg==}
-    engines: {node: '>=22.12.0 || >=20.19.0 <21.0.0', npm: '>=10'}
+  '@redocly/cli@2.92.0':
+    resolution: {integrity: sha512-WR/AF2meWzVFwnEovEH2u3ktQiI4a1Cv+TeRbE+fiW06AtuClmGSEYoymeo/XqROGQpqZWF5SDvtJeeOmo4xtQ==}
+    engines: {node: '>=22.13.0', npm: '>=10'}
     hasBin: true
 
   '@redocly/config@0.22.0':
@@ -1470,7 +1470,7 @@ snapshots:
       require-from-string: 2.0.2
       uri-js-replace: 1.0.3
 
-  '@redocly/cli@2.88.0': {}
+  '@redocly/cli@2.92.0': {}
 
   '@redocly/config@0.22.0': {}
 
