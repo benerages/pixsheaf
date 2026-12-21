@@ -14,6 +14,8 @@ export interface Picked {
   files: PickedFile[];
   /** Paths of files left out because their format is not supported. */
   removed: string[];
+  /** True if supported files were left out because the limit was reached. */
+  truncated: boolean;
   folder: boolean;
 }
 
@@ -66,25 +68,30 @@ export function nameFilter(formats: readonly string[] | null): NameFilter {
   };
 }
 
-/** Collects supported files up to a limit and remembers the others. */
+/** Collects supported files up to a limit and remembers what it left out. */
 class Collector {
   files: PickedFile[] = [];
   removed: string[] = [];
+  /** Set by the first supported file beyond the limit. */
+  truncated = false;
 
-  constructor(
-    private readonly filter: NameFilter,
-    private readonly max: number,
-  ) {}
+  private readonly filter: NameFilter;
+  private readonly max: number;
 
-  get full(): boolean {
-    return this.files.length >= this.max;
+  constructor(filter: NameFilter, max: number) {
+    this.filter = filter;
+    this.max = max;
   }
 
   /** Sorts a path; true when the file is to be kept and there is room. */
   take(path: string): boolean {
     switch (this.filter(path)) {
       case "keep":
-        return !this.full;
+        if (this.files.length >= this.max) {
+          this.truncated = true;
+          return false;
+        }
+        return true;
       case "remove":
         if (this.removed.length < maxRemovedNames) {
           this.removed.push(path);
@@ -104,7 +111,7 @@ export function sift(list: PickedFile[], filter: NameFilter, max: number): Picke
       c.files.push(f);
     }
   }
-  return { files: c.files, removed: c.removed, folder: false };
+  return { files: c.files, removed: c.removed, truncated: c.truncated, folder: false };
 }
 
 function readEntries(reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> {
@@ -116,7 +123,7 @@ function entryFile(entry: FileSystemFileEntry): Promise<File> {
 }
 
 async function walk(entry: FileSystemEntry, prefix: string, out: Collector): Promise<void> {
-  if (out.full) {
+  if (out.truncated) {
     return;
   }
   if (entry.isFile) {
@@ -162,14 +169,14 @@ export async function fromDataTransfer(
       folder ||= entry.isDirectory;
       await walk(entry, "", out);
     }
-    return { files: out.files, removed: out.removed, folder };
+    return { files: out.files, removed: out.removed, truncated: out.truncated, folder };
   }
   for (const file of dt.files) {
     if (out.take(file.name)) {
       out.files.push({ file, path: file.name });
     }
   }
-  return { files: out.files, removed: out.removed, folder };
+  return { files: out.files, removed: out.removed, truncated: out.truncated, folder };
 }
 
 /** Supported files of an <input type="file">, with folder paths if it picked a folder. */

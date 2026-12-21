@@ -20,6 +20,7 @@ export const en = {
   "removed.more": "and {count} more",
   "removed.supported": "Supported formats: {formats}.",
   "removed.dismiss": "Dismiss notice",
+  "removed.limit": "Not all files were added. The limit per batch is {max}.",
 
   "compare.label": "Comparison position",
   "compare.before": "Before",
@@ -193,6 +194,7 @@ export const de: Record<MessageKey, string> = {
   "removed.more": "und {count} weitere",
   "removed.supported": "Unterstützte Formate: {formats}.",
   "removed.dismiss": "Hinweis schliessen",
+  "removed.limit": "Nicht alle Dateien wurden hinzugefügt. Das Limit pro Stapel ist {max}.",
 
   "compare.label": "Position des Vergleichs",
   "compare.before": "Vorher",
