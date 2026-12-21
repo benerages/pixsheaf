@@ -3,6 +3,8 @@ package jobs
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -180,5 +182,127 @@ func TestArchiveSkipsCountInMetricsAndReChecksJobBytes(t *testing.T) {
 	_ = m.Delete(j.ID)
 	if stored, pending := m.blobs.usage(); countFiles(t, dir) != 0 || stored != 0 || pending != 0 {
 		t.Errorf("leftover state: files=%d stored=%d pending=%d", countFiles(t, dir), stored, pending)
+	}
+}
+
+// zipOf returns the worker's answer for an archive of n small images.
+func zipOf(n int) (jobproto.Response, io.Reader) {
+	resp := jobproto.Response{OutputBytes: int64(n * len(pngHeader))}
+	for i := range n {
+		resp.Entries = append(resp.Entries, jobproto.ArchiveEntry{Name: fmt.Sprintf("%d.png", i), Bytes: int64(len(pngHeader))})
+	}
+	return resp, strings.NewReader(strings.Repeat(string(pngHeader), n))
+}
+
+func addZip(t *testing.T, m *Manager, jobID string) {
+	t.Helper()
+	if _, err := m.AddFile(jobID, "photos.zip", bytes.NewReader(zipHeader), -1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func countImages(j Job) int {
+	n := 0
+	for _, f := range j.Files {
+		if f.Kind == KindImage {
+			n++
+		}
+	}
+	return n
+}
+
+// The images of an archive and the uploads that the job still expects
+// together stay within MaxFiles (4 here).
+func TestArchiveLeavesRoomForExpectedUploads(t *testing.T) {
+	for _, tc := range []struct {
+		entries, images int
+		code            string
+	}{
+		{entries: 1, images: 4},
+		{entries: 2, images: 3, code: jobproto.CodeTooManyFiles},
+		{entries: 4, images: 3, code: jobproto.CodeTooManyFiles},
+	} {
+		t.Run(fmt.Sprintf("%d entries", tc.entries), func(t *testing.T) {
+			m, dir := archiveManager(t)
+			j, _, _ := m.Create([]byte(`{}`), 4, Naming{}, "c")
+			addZip(t, m, j.ID)
+			task := claimTask(t, m)
+			if task.Request.MaxFiles != 1 {
+				t.Errorf("the archive may have %d files, want 1", task.Request.MaxFiles)
+			}
+			// One upload arrives during unpacking, the others afterwards.
+			upload := func() {
+				t.Helper()
+				if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
+					t.Errorf("expected upload: %v", err)
+				}
+			}
+			upload()
+			resp, output := zipOf(tc.entries)
+			if err := m.Complete(task.ID, resp, output); err != nil {
+				t.Fatal(err)
+			}
+			upload()
+			upload()
+			got, _ := m.Get(j.ID)
+			if n := countImages(got); n != tc.images {
+				t.Errorf("%d images, want %d", n, tc.images)
+			}
+			if got.Files[0].ErrorCode != tc.code {
+				t.Errorf("archive error %q, want %q", got.Files[0].ErrorCode, tc.code)
+			}
+			_ = m.Delete(j.ID)
+			if n, stored := countFiles(t, dir), m.Stats().StoredBytes; n != 0 || stored != 0 {
+				t.Errorf("%d blobs, %d bytes left", n, stored)
+			}
+		})
+	}
+}
+
+// Uploads that will not come anymore need no room.
+func TestArchiveUsesRoomOfClosedJob(t *testing.T) {
+	m, _ := archiveManager(t)
+	j, _, _ := m.Create([]byte(`{}`), 4, Naming{}, "c")
+	addZip(t, m, j.ID)
+	if _, err := m.CloseUploads(j.ID); err != nil {
+		t.Fatal(err)
+	}
+	task := claimTask(t, m)
+	if task.Request.MaxFiles != 4 {
+		t.Errorf("the archive may have %d files, want 4", task.Request.MaxFiles)
+	}
+	resp, output := zipOf(4)
+	if err := m.Complete(task.ID, resp, output); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := m.Get(j.ID); countImages(got) != 4 {
+		t.Errorf("%d images, want 4", countImages(got))
+	}
+}
+
+// Two archives that each fit are unpacked at the same time. The second to
+// finish is over the limit, which is not the worker's fault.
+func TestArchivesUnpackedTogether(t *testing.T) {
+	m, _ := archiveManager(t)
+	m.lim.MaxConcurrency = 2
+	j, _, _ := m.Create([]byte(`{}`), 2, Naming{}, "c")
+	addZip(t, m, j.ID)
+	addZip(t, m, j.ID)
+	first, second := claimTask(t, m), claimTask(t, m)
+	for _, task := range []Task{first, second} {
+		if task.Request.MaxFiles != 4 {
+			t.Errorf("the archive may have %d files, want 4", task.Request.MaxFiles)
+		}
+		resp, output := zipOf(3)
+		if err := m.Complete(task.ID, resp, output); err != nil {
+			t.Errorf("Complete: %v", err)
+		}
+	}
+	got, _ := m.Get(j.ID)
+	if n := countImages(got); n != 3 {
+		t.Errorf("%d images, want 3", n)
+	}
+	if got.Files[0].Status != FileDone || got.Files[1].ErrorCode != jobproto.CodeTooManyFiles {
+		t.Errorf("archives %+v, %+v; want done and too_many_files", got.Files[0], got.Files[1])
 	}
 }

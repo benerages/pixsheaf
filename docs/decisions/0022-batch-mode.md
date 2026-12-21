@@ -62,3 +62,9 @@ Changes:
 - The default of `PIXSHEAF_MAX_QUEUE` rises from 100 to 200, so that several clients can each have a full batch waiting.
 
 A batch of `PIXSHEAF_MAX_FILES` files therefore still uploads and runs through without waiting. What remains is that several clients together (many IPv6 /64 prefixes, a botnet) can still fill the global limits; restricting access in the reverse proxy (ADR 0015) is the answer to that.
+
+## Amendment 2026-12-21: archives leave room for expected uploads
+
+An archive could use all places of a job that no image had taken yet. Uploads that were still on their way then came on top, so a job with `PIXSHEAF_MAX_FILES=4` could end up with seven images. The uploads cannot be refused, because the job promised to accept `expectedFiles` of them.
+
+An archive therefore gets only the places left after the job's images and the uploads it still expects. If it has more entries, it fails with `too_many_files`, and the other uploads continue. `POST /jobs/{jobId}/close` releases the places of uploads that will not come. An expected upload counts as one place even if it turns out to be another archive, since its content is not known yet.

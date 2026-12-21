@@ -456,7 +456,7 @@ func (m *Manager) Claim(ctx context.Context) (Task, error) {
 				req = m.unzipRequest(f)
 				if req.MaxFiles < 1 {
 					_ = in.Close()
-					m.failLocked(f, jobproto.CodeTooManyFiles, fmt.Sprintf("the job already has %d files", m.lim.MaxFiles))
+					m.failLocked(f, jobproto.CodeTooManyFiles, m.tooManyFiles())
 					m.mu.Unlock()
 					continue
 				}

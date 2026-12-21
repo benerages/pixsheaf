@@ -22,11 +22,14 @@ func (m *Manager) unzipRequest(f *file) jobproto.Request {
 			images++
 		}
 	}
+	// Uploads the job still expects were promised a place when it was
+	// created, so the archive must leave room for them.
+	outstanding := j.expected - j.uploads
 	return jobproto.Request{
 		Op:            jobproto.OpUnzip,
 		InputBytes:    f.inBytes,
 		MaxEntries:    m.lim.MaxArchiveEntries,
-		MaxFiles:      m.lim.MaxFiles - images,
+		MaxFiles:      m.lim.MaxFiles - images - outstanding,
 		MaxEntryBytes: m.lim.MaxUploadBytes,
 		// The archive itself stops counting once it is unpacked.
 		MaxTotalBytes: max(m.lim.MaxJobBytes-(j.bytes-f.inBytes), 0),
@@ -52,10 +55,7 @@ func (m *Manager) completeArchive(f *file, resp jobproto.Response, output io.Rea
 		m.mu.Unlock()
 		return nil
 	}
-	m.mu.Lock()
-	maxFiles := m.unzipRequest(f).MaxFiles
-	m.mu.Unlock()
-	if err := m.validEntries(resp, maxFiles); err != nil {
+	if err := m.validEntries(resp); err != nil {
 		m.mu.Lock()
 		m.failLocked(f, jobproto.CodeInternal, "the worker returned an invalid archive listing")
 		m.mu.Unlock()
@@ -90,12 +90,11 @@ func (m *Manager) completeArchive(f *file, resp jobproto.Response, output io.Rea
 		}
 		return err
 	}
-	// Re-check file-count and job-size limits under m.mu in case another
-	// archive or upload committed to the same job while storeEntries ran.
-	remFiles := m.unzipRequest(f).MaxFiles
-	if len(entries) > remFiles {
+	// Check the file-count and job-size limits again: another archive or
+	// upload may have been added to the job since the worker got its limits.
+	if len(entries) > m.unzipRequest(f).MaxFiles {
 		cleanupEntries(entries)
-		m.failLocked(f, jobproto.CodeTooManyFiles, fmt.Sprintf("the job already has %d files", m.lim.MaxFiles))
+		m.failLocked(f, jobproto.CodeTooManyFiles, m.tooManyFiles())
 		return nil
 	}
 	j.bytes -= f.inBytes
@@ -125,10 +124,17 @@ func (m *Manager) completeArchive(f *file, resp jobproto.Response, output io.Rea
 	return nil
 }
 
-// validEntries checks the listing from the worker, which is untrusted.
-func (m *Manager) validEntries(resp jobproto.Response, maxFiles int) error {
-	if len(resp.Entries) > maxFiles {
-		return fmt.Errorf("%w: %d entries for %d files", ErrInvalidResult, len(resp.Entries), maxFiles)
+// tooManyFiles is the message for an archive that does not fit into its job.
+func (m *Manager) tooManyFiles() string {
+	return fmt.Sprintf("the job would have more than %d files, counting the uploads it still expects", m.lim.MaxFiles)
+}
+
+// validEntries checks the listing from the worker, which is untrusted. The
+// room left in the job is not checked here: it may have shrunk since the
+// worker got its limits.
+func (m *Manager) validEntries(resp jobproto.Response) error {
+	if len(resp.Entries) > m.lim.MaxFiles {
+		return fmt.Errorf("%w: %d entries for %d files", ErrInvalidResult, len(resp.Entries), m.lim.MaxFiles)
 	}
 	var total int64
 	for _, e := range resp.Entries {
