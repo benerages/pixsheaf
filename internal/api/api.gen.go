@@ -763,7 +763,9 @@ type Limits struct {
 
 	// MaxArchiveEntries Entries (files and folders) in one ZIP archive.
 	MaxArchiveEntries int `json:"maxArchiveEntries"`
-	MaxFilesPerJob    int `json:"maxFilesPerJob"`
+
+	// MaxFilesPerJob Images per job. Images unpacked from ZIP archives count, and an archive must leave room for the uploads the job still expects; otherwise it fails with `too_many_files`.
+	MaxFilesPerJob int `json:"maxFilesPerJob"`
 
 	// MaxFrames Frames of an animated GIF or WebP.
 	MaxFrames      int `json:"maxFrames"`

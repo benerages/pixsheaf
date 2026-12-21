@@ -9,7 +9,7 @@ Unknown `PIXSHEAF_*` variables are rejected at startup, so a typo cannot silentl
 | `PIXSHEAF_LISTEN_ADDR` | `127.0.0.1:8080` (binary), `:8080` (API image) | `host:port` | Public HTTP address of the API. In the container it listens on all interfaces; `compose.yaml` publishes it on `127.0.0.1` only. |
 | `PIXSHEAF_SOCKET` | `/run/pixsheaf/api.sock` | absolute path | Unix socket between API and workers (ADR 0007). Change only together with the volume mount. |
 | `PIXSHEAF_MAX_UPLOAD_MB` | `25` | 1–1024 | Maximum size of one uploaded file. |
-| `PIXSHEAF_MAX_FILES` | `50` | 1–10000 | Maximum number of files per job. |
+| `PIXSHEAF_MAX_FILES` | `50` | 1–10000 | Maximum number of files per job. Images unpacked from ZIP archives count; an archive that leaves no room for the uploads the job still expects is refused. |
 | `PIXSHEAF_JOB_TIMEOUT` | `60s` | Go duration, 1s–30m | Maximum processing time per file. |
 | `PIXSHEAF_MAX_CONCURRENCY` | `2` | 1–256 | Files processed in parallel across all clients. Each worker container also runs at most this many job processes, so its `mem_limit` should be at least this × `PIXSHEAF_JOB_MEMORY_MB` plus about 256 MB. |
 | `PIXSHEAF_JOB_MEMORY_MB` | `1024` | 64–65536 | Memory limit of one job process (RLIMIT_DATA, ADR 0006). Keep it below the worker container's `mem_limit`. A job needs about 110 MB plus, per pixel of a large photo, roughly 5 bytes for JPEG, 9 for PNG, 10 for lossy WebP, 12 for TIFF, and 30 for lossless WebP; the default covers JPEG, PNG, TIFF, and lossy WebP up to `PIXSHEAF_MAX_INPUT_PIXELS`, while AVIF, JPEG XL, and lossless WebP of large photos can need more. A file over the limit fails with `memory_limit_exceeded`. |

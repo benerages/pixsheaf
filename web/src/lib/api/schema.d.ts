@@ -260,6 +260,7 @@ export interface components {
         /** @description Limits configured by the operator; always at or below the schema maximums. */
         Limits: {
             maxUploadBytes: number;
+            /** @description Images per job. Images unpacked from ZIP archives count, and an archive must leave room for the uploads the job still expects; otherwise it fails with `too_many_files`. */
             maxFilesPerJob: number;
             maxJobBytes: number;
             maxInputPixels: number;
