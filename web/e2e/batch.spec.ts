@@ -94,6 +94,21 @@ test("unsupported files are left out of a selection and listed", async ({ page }
   await expect(notice).toHaveCount(0);
 });
 
+test("a selection beyond the file limit says that files were left out", async ({ page }) => {
+  await page.goto("/");
+  const response = await page.request.get("/api/v1/capabilities");
+  const max = ((await response.json()) as { limits: { maxFilesPerJob: number } }).limits
+    .maxFilesPerJob;
+  const image = readFileSync(fixture("gradient.png"));
+  const files = Array.from({ length: max + 1 }, (_, i) => tempFile(`image-${i}.png`, image));
+  await fileInput(page).setInputFiles(files);
+  await expect(page.getByRole("heading", { name: `${max} files` })).toBeVisible();
+  const notice = page.getByRole("status").filter({ hasText: "Not all files were added" });
+  await expect(notice).toContainText(`The limit per batch is ${max}.`);
+  await notice.getByRole("button", { name: "Dismiss notice" }).click();
+  await expect(notice).toHaveCount(0);
+});
+
 test("a selection without supported files stays on the start page", async ({ page }) => {
   await page.goto("/");
   await fileInput(page).setInputFiles([tempFile("notes.pdf", pdfBytes)]);

@@ -70,12 +70,22 @@ func (a *jobAPI) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/jobs/{jobId}/events", a.withJob(true, a.events))
 	mux.HandleFunc("GET /api/v1/jobs/{jobId}/download", a.withJob(true, a.download))
 	mux.HandleFunc("GET /api/v1/jobs/{jobId}/files/{fileId}/download", a.withJob(true, a.downloadFile))
+	// GET patterns also match HEAD, which would use up the one download of a
+	// result without sending it.
+	mux.HandleFunc("HEAD /api/v1/jobs/{jobId}/download", getOnly)
+	mux.HandleFunc("HEAD /api/v1/jobs/{jobId}/files/{fileId}/download", getOnly)
 	notFound := func(w http.ResponseWriter, _ *http.Request) {
 		writeProblem(w, http.StatusNotFound, codeNotFound, "")
 	}
 	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
 		mux.HandleFunc(method+" /api/", notFound)
 	}
+}
+
+// getOnly refuses a HEAD request; its response has no body.
+func getOnly(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Allow", http.MethodGet)
+	w.WriteHeader(http.StatusMethodNotAllowed)
 }
 
 // withJob checks the job ID and token before calling next with the job ID.
@@ -317,11 +327,6 @@ func (a *jobAPI) uploadFile(w http.ResponseWriter, r *http.Request, id string) {
 		writeProblem(w, http.StatusInternalServerError, codeInternal, "")
 		return
 	}
-	// The server's WriteTimeout runs from the end of the request headers, so
-	// a long upload would leave no time for this reply: the client would see
-	// a failure for a file that is stored and gets processed. Give the reply
-	// its own deadline.
-	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
 	w.Header().Set("Location", "/api/v1/jobs/"+id+"/files/"+f.ID)
 	writeJSON(w, http.StatusCreated, toAPIFile(f))
 }
@@ -414,6 +419,11 @@ func (a *jobAPI) sendFile(w http.ResponseWriter, d *jobs.FileDownload) {
 // deadlineReadCloser extends the connection read deadline while bytes keep
 // arriving, so large uploads over slow links do not hit the server ReadTimeout
 // while stalled uploads still time out.
+//
+// It extends the write deadline as well: the server's WriteTimeout runs from
+// the end of the request headers, so a long upload would leave no time for
+// the reply. The client would see a failed connection for a file that is
+// stored, or instead of the reason for a refusal or the 503 to retry on.
 type deadlineReadCloser struct {
 	io.ReadCloser
 	rc   *http.ResponseController
@@ -424,6 +434,8 @@ type deadlineReadCloser struct {
 func (r *deadlineReadCloser) Read(p []byte) (int, error) {
 	if now := time.Now(); now.Sub(r.last) >= time.Second {
 		_ = r.rc.SetReadDeadline(now.Add(r.d))
+		// This read may block for up to d before the reply is written.
+		_ = r.rc.SetWriteDeadline(now.Add(r.d + writeTimeout))
 		r.last = now
 	}
 	return r.ReadCloser.Read(p)

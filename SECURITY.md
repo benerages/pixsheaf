@@ -10,7 +10,7 @@ You can expect an acknowledgement within 7 days. Fixes are released as soon as t
 
 ## Supported versions
 
-Only the latest minor release (currently 1.0.x) receives security fixes. Images are rebuilt every week, so patched system libraries reach the latest release without a new version number; pull the image again to get them.
+Only the latest minor release receives security fixes; see the [releases](https://github.com/benerages/pixsheaf/releases) for the current version. Patched system libraries ship in a new patch release too: the image of a published version never changes, so pulling the same `X.Y.Z` tag again does not update them. Upgrade to the newest version, or pull the `latest` or `X.Y` tag, which move to each new release.
 
 ## Remediation time frames
 

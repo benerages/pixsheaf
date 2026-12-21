@@ -40,7 +40,10 @@ if [[ $count -eq 0 ]]; then
 fi
 
 subjects=$(git log --format=%s "$last..HEAD")
-if git log --format=%B "$last..HEAD" | grep -q '^BREAKING CHANGE' ||
+# Not piped into grep: with pipefail, grep -q would end git log with SIGPIPE
+# at the first match, and the match would count as a failure.
+messages=$(git log --format=%B "$last..HEAD")
+if grep -q '^BREAKING CHANGE' <<<"$messages" ||
   grep -Eq '^[a-z]+(\([^)]*\))?!:' <<<"$subjects"; then
   note "Breaking change since $last; tag the next major release by hand."
   exit 0

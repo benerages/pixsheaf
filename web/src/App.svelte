@@ -5,6 +5,7 @@
   import DropZone from "./lib/components/DropZone.svelte";
   import Footer from "./lib/components/Footer.svelte";
   import Header from "./lib/components/Header.svelte";
+  import Notice from "./lib/components/Notice.svelte";
   import RemovedNotice from "./lib/components/RemovedNotice.svelte";
   import SingleView from "./lib/components/SingleView.svelte";
   import { Editor } from "./lib/editor.svelte";
@@ -18,6 +19,8 @@
   let files = $state<Picked["files"]>([]);
   /** Files of the last selection left out because of their format. */
   let removed = $state<string[]>([]);
+  /** The file limit if the last selection exceeded it, otherwise 0. */
+  let exceeded = $state(0);
   let batchMode = $state(false);
   let main: HTMLElement | undefined = $state();
 
@@ -56,8 +59,9 @@
   // One image is the main workflow; several files, a folder, or an archive
   // switch to batch mode without any extra step. Unsupported files are left
   // out and listed in a notice; if nothing is left, the drop zone stays.
-  async function choose({ files: picked, removed: skipped, folder }: Picked) {
+  async function choose({ files: picked, removed: skipped, truncated, folder }: Picked) {
     removed = skipped;
+    exceeded = truncated ? maxFiles : 0;
     const first = picked[0];
     if (first === undefined) {
       return;
@@ -71,6 +75,7 @@
   function reset() {
     files = [];
     removed = [];
+    exceeded = 0;
     batchMode = false;
   }
 
@@ -95,6 +100,13 @@
   bind:this={main}
   class="mx-auto w-full max-w-6xl flex-1 px-4 pb-16 sm:px-6"
 >
+  {#if exceeded > 0}
+    <div class="mb-4 pt-4">
+      <Notice ondismiss={() => (exceeded = 0)}>
+        <p class="font-medium">{t("removed.limit", { max: exceeded })}</p>
+      </Notice>
+    </div>
+  {/if}
   {#if removed.length > 0}
     <div class={["mb-4 pt-4", files.length === 0 && "mx-auto max-w-3xl"]}>
       <RemovedNotice names={removed} {formats} ondismiss={() => (removed = [])} />

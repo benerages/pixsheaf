@@ -428,6 +428,78 @@ func TestCloseUploads(t *testing.T) {
 	}
 }
 
+// An upload that was in progress when the job was closed and then fails must
+// not leave the job waiting for a file that can no longer arrive.
+func TestCloseUploadsWithFailingUpload(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		expected int
+		fail     func(*io.PipeWriter)
+		want     error
+	}{
+		{"aborted", 3, func(w *io.PipeWriter) { _ = w.CloseWithError(io.ErrUnexpectedEOF) }, io.ErrUnexpectedEOF},
+		// Closing does not lower the count here: every expected upload has
+		// at least started.
+		{"aborted, all started", 2, func(w *io.PipeWriter) { _ = w.CloseWithError(io.ErrUnexpectedEOF) }, io.ErrUnexpectedEOF},
+		{"job too large", 3, func(w *io.PipeWriter) { _ = w.Close() }, ErrJobTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lim := testLimits()
+			lim.MaxJobBytes = int64(len(pngHeader)) + 10 // fits one upload, not two
+			m, _ := limitsManager(t, lim)
+			j, _, _ := m.Create([]byte(`{}`), tc.expected, Naming{}, "client")
+			if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
+				t.Fatal(err)
+			}
+			pr, pw := io.Pipe()
+			failed := make(chan error, 1)
+			go func() {
+				_, err := m.AddFile(j.ID, "b.png", pr, -1)
+				failed <- err
+			}()
+			// More than SniffLen bytes, so that the upload is being stored.
+			if _, err := pw.Write(append(append([]byte{}, pngHeader...), make([]byte, SniffLen)...)); err != nil {
+				t.Fatal(err)
+			}
+			if closed, err := m.CloseUploads(j.ID); err != nil || closed.Status != JobOpen || closed.ExpectedFiles != 2 {
+				t.Fatalf("CloseUploads during an upload: %+v, %v", closed, err)
+			}
+			changed := m.Changes()
+			tc.fail(pw)
+			if err := <-failed; !errors.Is(err, tc.want) {
+				t.Fatalf("upload: err = %v, want %v", err, tc.want)
+			}
+			select {
+			case <-changed:
+			default:
+				t.Error("the failed upload did not signal the status change")
+			}
+			if got, _ := m.Get(j.ID); got.Status != JobProcessing || got.ExpectedFiles != 1 {
+				t.Errorf("after the failed upload: status %s, expected %d; want processing, 1", got.Status, got.ExpectedFiles)
+			}
+			finish(t, m, "webp", 1, 1)
+			if got, _ := m.Get(j.ID); got.Status != JobDone {
+				t.Errorf("after processing: status %s, want done", got.Status)
+			}
+		})
+	}
+}
+
+// Without CloseUploads, a failed upload can be retried.
+func TestFailedUploadKeepsJobOpen(t *testing.T) {
+	m, _, _ := newManager(t)
+	j, _, _ := m.Create([]byte(`{}`), 1, Naming{}, "client")
+	if _, err := m.AddFile(j.ID, "a.png", strings.NewReader("not an image"), -1); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+	if got, _ := m.Get(j.ID); got.Status != JobOpen || got.ExpectedFiles != 1 {
+		t.Errorf("after a failed upload: %+v, want open with 1 expected file", got)
+	}
+	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
+		t.Errorf("retry: %v", err)
+	}
+}
+
 func TestCompleteEnforcesStorageLimit(t *testing.T) {
 	dir := t.TempDir()
 	lim := testLimits()
