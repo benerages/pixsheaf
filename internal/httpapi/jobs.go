@@ -55,6 +55,7 @@ type jobAPI struct {
 	opts    Options
 	logger  *slog.Logger
 	presets []json.RawMessage
+	quit    <-chan struct{} // closed when the server shuts down
 }
 
 func (a *jobAPI) routes(mux *http.ServeMux) {
@@ -620,6 +621,8 @@ func (a *jobAPI) events(w http.ResponseWriter, r *http.Request, id string) {
 		}
 		select {
 		case <-r.Context().Done():
+			return
+		case <-a.quit:
 			return
 		case <-changed:
 		case <-ping.C:

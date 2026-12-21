@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,13 +23,14 @@ const (
 func New(addr string, ui fs.FS, logger *slog.Logger, opts Options) *http.Server {
 	mux := http.NewServeMux()
 	var handler http.Handler = mux
+	quit := make(chan struct{})
 	if opts.Jobs != nil {
 		presets, err := loadPresets()
 		if err != nil {
 			// The presets are compiled in; a broken one is a build error.
 			panic(err)
 		}
-		(&jobAPI{m: opts.Jobs, opts: opts, logger: logger, presets: presets}).routes(mux)
+		(&jobAPI{m: opts.Jobs, opts: opts, logger: logger, presets: presets, quit: quit}).routes(mux)
 		var limiter *rateLimiter
 		if opts.RequestsPerMinute > 0 {
 			limiter = newRateLimiter(opts.RequestsPerMinute)
@@ -43,7 +45,7 @@ func New(addr string, ui fs.FS, logger *slog.Logger, opts Options) *http.Server 
 	})
 	mux.Handle("GET /", noDirectoryListing(http.FileServerFS(ui)))
 
-	return &http.Server{
+	srv := &http.Server{
 		Addr:              addr,
 		Handler:           securityHeaders(handler),
 		ReadHeaderTimeout: readHeaderTimeout,
@@ -53,6 +55,10 @@ func New(addr string, ui fs.FS, logger *slog.Logger, opts Options) *http.Server 
 		MaxHeaderBytes:    maxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
+	// Shutdown waits for open requests; event streams end only with their
+	// job, so they are told to stop. Uploads and downloads may finish.
+	srv.RegisterOnShutdown(sync.OnceFunc(func() { close(quit) }))
+	return srv
 }
 
 // noDirectoryListing answers 404 for folder paths other than the root, so
