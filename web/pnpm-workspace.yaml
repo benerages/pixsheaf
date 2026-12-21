@@ -21,7 +21,7 @@ engineStrict: true
 overrides:
   # GHSA-g3hv-75wg-m249 (eslint 10.14.0 depends on minimatch ^10) and the
   # advisories for 11.0.0 to 11.0.9, which other dev dependencies use.
-  "minimatch@>=7.0.0 <11.0.10": "11.0.12"
+  "minimatch@>=7.0.0 <11.0.10": "11.0.13"
   # GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f and the batch-file advisory
   # (eslint depends on cross-spawn ^7.0.6).
   "cross-spawn@>=7.0.0 <7.1.1": "8.0.0"
