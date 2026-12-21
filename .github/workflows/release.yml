@@ -26,8 +26,30 @@ env:
   PUSH: ${{ github.event_name == 'push' || github.ref_type == 'tag' }}
 
 jobs:
+  check:
+    name: Check the API version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The condition is on the step: a skipped job would skip the build in
+      # a dry run on a branch.
+      - name: Compare the specification with the tag
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: bash scripts/check-api-version.sh "$TAG"
+
   build:
     name: Build ${{ matrix.image }} (${{ matrix.arch }})
+    needs: check
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:

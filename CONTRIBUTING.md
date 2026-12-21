@@ -17,8 +17,8 @@ Requirements: Docker with Compose. A local Go toolchain is optional: `scripts/go
 ```sh
 # Go (or plain `go test ./...` with Go from go.mod)
 scripts/go.sh vet ./... && scripts/go.sh test ./...
-# Release decisions of scripts/patch-release.sh
-tests/scripts/patch-release.sh
+# Release scripts (scripts/patch-release.sh, scripts/check-api-version.sh)
+tests/scripts/patch-release.sh && tests/scripts/check-api-version.sh
 # libvips code (build tag "vips") in the worker image
 docker build -f deploy/docker/worker.Dockerfile --target test .
 # After changing api/openapi.yaml
