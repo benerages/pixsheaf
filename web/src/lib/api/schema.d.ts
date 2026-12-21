@@ -97,7 +97,7 @@ export interface paths {
         put?: never;
         /**
          * Stop accepting uploads for a job
-         * @description Lowers `expectedFiles` to the uploads already received or in progress, so the job moves to `processing` or `done` without waiting for further uploads (for example when a batch upload partially fails on the client). Calling it on a job that is already closed is a no-op and returns the current job.
+         * @description Lowers `expectedFiles` to the uploads already received or in progress, so the job moves to `processing` or `done` without waiting for further uploads (for example when a batch upload partially fails on the client). The download of a job created for several files stays a ZIP archive, even if only one was uploaded. Calling it on a job that is already closed is a no-op and returns the current job.
          */
         post: operations["closeJob"];
         delete?: never;

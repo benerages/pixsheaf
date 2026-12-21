@@ -134,6 +134,7 @@ type job struct {
 	tokenHash   [sha256.Size]byte
 	pipeline    json.RawMessage
 	expected    int
+	single      bool // created for one file; closing does not change it
 	naming      Naming
 	client      string
 	created     time.Time
@@ -241,6 +242,7 @@ func (m *Manager) Create(pipeline json.RawMessage, expected int, naming Naming, 
 		tokenHash: sha256.Sum256([]byte(token)),
 		pipeline:  slices.Clone(pipeline),
 		expected:  expected,
+		single:    expected == 1,
 		naming:    naming,
 		client:    client,
 		created:   now,
@@ -704,7 +706,7 @@ func (m *Manager) TakeDownload(id string) (Download, error) {
 		return nil, ErrNotReady
 	}
 
-	if j.expected == 1 && len(j.files) == 1 && j.files[0].kind == KindImage {
+	if j.single && len(j.files) == 1 && j.files[0].kind == KindImage {
 		f := j.files[0]
 		if f.downloaded {
 			// The sole result was already taken via TakeFile; remove the job

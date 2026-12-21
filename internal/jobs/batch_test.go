@@ -207,3 +207,28 @@ func takeArchive(t *testing.T, m *Manager, id string) *ArchiveDownload {
 	}
 	return d
 }
+
+// A batch closed after its first upload is still a batch: the download
+// depends on the number of files the job was created with.
+func TestClosedBatchDownloadsArchive(t *testing.T) {
+	m, dir := batchManager(t)
+	j, _, err := m.Create([]byte(`{}`), 3, Naming{}, "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.AddFile(j.ID, "a.png", bytes.NewReader(pngHeader), -1); err != nil {
+		t.Fatal(err)
+	}
+	if closed, err := m.CloseUploads(j.ID); err != nil || closed.ExpectedFiles != 1 {
+		t.Fatalf("CloseUploads: %+v, %v", closed, err)
+	}
+	finish(t, m, "webp", 1, 1)
+	d := takeArchive(t, m, j.ID)
+	if len(d.Entries) != 1 || d.Entries[0].Path != "a.webp" {
+		t.Errorf("download entries %+v, want a.webp", d.Entries)
+	}
+	d.Release()
+	if n, stored := countFiles(t, dir), m.Stats().StoredBytes; n != 0 || stored != 0 {
+		t.Errorf("%d blobs, %d bytes left", n, stored)
+	}
+}
