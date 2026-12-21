@@ -168,6 +168,8 @@ export const en = {
   "error.too_many_jobs": "The server is busy. Please try again shortly.",
   "error.pipeline_invalid": "The settings are not valid: {detail}",
   "error.network": "The server could not be reached.",
+  "error.not_found":
+    "The server no longer has these files. They expired, or the server was restarted. Please start over.",
   "error.unknown": "Something went wrong.",
 } as const;
 
@@ -346,5 +348,7 @@ export const de: Record<MessageKey, string> = {
   "error.too_many_jobs": "Der Server ist ausgelastet. Bitte gleich nochmals versuchen.",
   "error.pipeline_invalid": "Die Einstellungen sind ungültig: {detail}",
   "error.network": "Der Server ist nicht erreichbar.",
+  "error.not_found":
+    "Der Server hat diese Dateien nicht mehr. Sie sind abgelaufen, oder der Server wurde neu gestartet. Bitte beginne neu.",
   "error.unknown": "Etwas ist schiefgelaufen.",
 };

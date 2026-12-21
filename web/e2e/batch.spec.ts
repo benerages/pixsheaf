@@ -70,6 +70,64 @@ test("files processed before their upload response arrives still show as done", 
   await expect(page.getByText("2 of 2 done")).toBeVisible();
 });
 
+test("a batch finishes although its event stream is refused", async ({ page }) => {
+  // The first stream asks for a job that does not exist. The server answers
+  // with an error, after which the browser does not reconnect on its own.
+  await page.addInitScript(() => {
+    const Original = window.EventSource;
+    let first = true;
+    window.EventSource = class extends Original {
+      constructor(url: string | URL) {
+        super(first ? String(url).replace(/jobs\/[^/]+/, `jobs/${"A".repeat(22)}`) : url);
+        first = false;
+      }
+    };
+  });
+  await page.goto("/");
+  await fileInput(page).setInputFiles([fixture("gradient.png"), fixture("broken.png")]);
+  await page.getByRole("button", { name: "Process 2 files" }).click();
+  await expect(page.getByText("2 of 2 done")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  // The download also ends the job: the server limits open jobs per client.
+  const zip = page.getByRole("link", { name: "Download all as ZIP" });
+  const [download] = await Promise.all([page.waitForEvent("download"), zip.click()]);
+  expect(download.suggestedFilename()).toMatch(/\.zip$/);
+});
+
+test("a job that disappears from the server ends the batch with a message", async ({ page }) => {
+  // The second upload never leaves the page, so the job stays open.
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window);
+    let uploads = 0;
+    window.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (init?.method === "POST" && /\/api\/v1\/jobs\/[^/]+\/files$/.test(url) && ++uploads > 1) {
+        return new Promise(() => {});
+      }
+      return original(input, init);
+    };
+  });
+  await page.goto("/");
+  await fileInput(page).setInputFiles([fixture("gradient.png"), fixture("broken.png")]);
+  const [response] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/api/v1/jobs") && r.status() === 201),
+    page.getByRole("button", { name: "Process 2 files" }).click(),
+  ]);
+  const { job, token } = (await response.json()) as { job: { id: string }; token: string };
+  const rows = page.getByRole("row");
+  await expect(rows.filter({ hasText: "gradient" })).toContainText("Done");
+
+  await page.request.delete(`/api/v1/jobs/${job.id}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  await expect(page.getByRole("alert")).toContainText("The server no longer has these files.");
+  await expect(rows.filter({ hasText: "broken" })).toContainText("Failed");
+  // Nothing is left to cancel or to download.
+  await expect(page.getByRole("button", { name: "Cancel all" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Download/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Start over" })).toBeVisible();
+});
+
 test("removing files before the start keeps the list in sync", async ({ page }) => {
   await page.goto("/");
   await fileInput(page).setInputFiles([fixture("gradient.png"), fixture("broken.png")]);
