@@ -257,7 +257,7 @@
                   >
                     ×
                   </button>
-                {:else if row.status === "done" && row.file?.kind === "image" && !row.downloaded && !batch.zipDownloaded}
+                {:else if row.status === "done" && row.file?.kind === "image" && !row.downloaded && !batch.zipDownloaded && batch.jobStatus !== "canceled"}
                   <a
                     class="btn-quiet"
                     href={batch.fileUrl(row)}

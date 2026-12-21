@@ -158,27 +158,103 @@ export async function waitForJob(
   }
 }
 
+/** Pauses between attempts to reach a job whose event stream failed. */
+const firstRetry = 500;
+const maxRetry = 5000;
+/** Failed requests in a row before the user is told. */
+const quietFailures = 3;
+
 /**
  * Follows a job with Server-Sent Events (the job cookie authorizes the
- * request). Returns a function that closes the stream.
+ * request). Returns a function that ends it.
+ *
+ * A browser reconnects a stream after a network error, but gives up when
+ * the server or a proxy answers with an error, and does not say which it
+ * was. So after any failure the job itself is requested, until the server
+ * answers; then the stream is opened again unless the job is over. Where
+ * streams do not work at all, this amounts to polling.
+ *
+ * onError gets the code of a failure: final is true when the job is lost and
+ * nothing more follows. Otherwise the attempts go on, and an empty code
+ * reports that the server answers again.
  */
 export function followJob(
   job: JobHandle,
   onJob: (job: Job) => void,
   onFile: (file: JobFile) => void,
+  onError: (code: string, final: boolean) => void,
 ): () => void {
-  const source = new EventSource(`${base}/jobs/${job.id}/events`);
-  source.addEventListener("job", (e) => {
-    const state = JSON.parse((e as MessageEvent<string>).data) as Job;
-    onJob(state);
+  const controller = new AbortController();
+  const { signal } = controller;
+  let source: EventSource | null = null;
+  let retry = firstRetry;
+
+  const stop = () => {
+    controller.abort();
+    source?.close();
+  };
+  const update = (state: Job) => {
     if (state.status === "done" || state.status === "canceled") {
-      source.close();
+      stop();
     }
-  });
-  source.addEventListener("file", (e) => {
-    onFile(JSON.parse((e as MessageEvent<string>).data) as JobFile);
-  });
-  return () => source.close();
+    onJob(state);
+  };
+  const open = () => {
+    const stream = new EventSource(`${base}/jobs/${job.id}/events`);
+    source = stream;
+    stream.addEventListener("job", (e) => {
+      retry = firstRetry;
+      update(JSON.parse((e as MessageEvent<string>).data) as Job);
+    });
+    stream.addEventListener("file", (e) => {
+      retry = firstRetry;
+      onFile(JSON.parse((e as MessageEvent<string>).data) as JobFile);
+    });
+    stream.addEventListener("error", () => {
+      stream.close();
+      void recover();
+    });
+  };
+  const recover = async () => {
+    let failures = 0;
+    let wait = 0;
+    while (!signal.aborted) {
+      try {
+        await sleep(Math.max(retry, wait), signal);
+        retry = Math.min(retry * 2, maxRetry);
+        const state = await getJob(job, signal);
+        if (failures >= quietFailures) {
+          onError("", false);
+        }
+        update(state);
+        if (!signal.aborted) {
+          open();
+        }
+        return;
+      } catch (err) {
+        if (signal.aborted) {
+          return;
+        }
+        const code = err instanceof ApiError ? err.code : "network";
+        if (err instanceof ApiError && isFinal(err.status)) {
+          stop();
+          onError(code, true);
+          return;
+        }
+        wait = err instanceof ApiError ? (err.retryAfter ?? 0) * 1000 : 0;
+        if (++failures === quietFailures) {
+          onError(code === "unknown" ? "network" : code, false);
+        }
+      }
+    }
+  };
+  open();
+  return stop;
+}
+
+/** Whether repeating a request that got this status is pointless. */
+function isFinal(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
 /** Downloads the result of a one-file job as a blob (one time). */

@@ -126,6 +126,7 @@ export class Batch {
         job,
         (state) => this.onJob(state),
         (file) => this.onFile(file),
+        (code, final) => this.onFollowError(code, final),
       );
       let next = 0;
       let uploadSucceeded = 0;
@@ -169,8 +170,8 @@ export class Batch {
       await Promise.all(Array.from({ length: parallelUploads }, worker));
       if (!controller.signal.aborted && uploadFailed > 0) {
         if (uploadSucceeded === 0) {
-          await deleteJob(job);
           this.stop?.();
+          await deleteJob(job);
           this.jobStatus = "done";
         } else {
           // Some uploads failed, so the job would otherwise stay open
@@ -198,6 +199,19 @@ export class Batch {
     for (const file of state.files) {
       this.onFile(file);
     }
+  }
+
+  private onFollowError(code: string, final: boolean): void {
+    this.error = code;
+    if (!final) {
+      return;
+    }
+    // The job is gone, and its files and results with it.
+    this.controller?.abort();
+    this.rows = this.rows.map((r) =>
+      ["done", "failed", "canceled"].includes(r.status) ? r : { ...r, status: "failed" },
+    );
+    this.jobStatus = "canceled";
   }
 
   private onFile(file: JobFile): void {
@@ -277,6 +291,8 @@ export class Batch {
 
   async cancelAll(): Promise<void> {
     this.controller?.abort();
+    // First, or the end of the job would look like a failure.
+    this.stop?.();
     if (this.job) {
       await deleteJob(this.job);
     }
@@ -284,7 +300,7 @@ export class Batch {
       ["done", "failed"].includes(r.status) ? r : { ...r, status: "canceled" },
     );
     this.jobStatus = "canceled";
-    this.stop?.();
+    this.error = "";
   }
 
   reset(): void {
