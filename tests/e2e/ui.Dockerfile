@@ -3,7 +3,7 @@
 # Firefox, plus axe-core. The image tag must match @playwright/test in
 # web/package.json; scripts/pin-playwright-image.sh sets tag and digest,
 # and Renovate keeps both in step afterwards (group "Playwright").
-FROM mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
 
 # The image ships an LTS Node release, older than the >=26 the web build
 # requires. The tests only run the Playwright CLI, so the engine check is
