@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 
 NODE_IMAGE="${NODE_IMAGE:-node:26.13.1-trixie-slim}"
 # Keep the literal pnpm@X.Y.Z below: Renovate updates it (renovate.json).
-PNPM_PKG="pnpm@12.30.1"
+PNPM_PKG="pnpm@12.31.0"
 
 docker run --rm \
   --user "$(id -u):$(id -g)" \
